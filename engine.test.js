@@ -1,0 +1,460 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  deck,
+  deal,
+  rank,
+  sortCards,
+  analyze,
+  beats,
+  moves,
+  choose,
+  coach,
+  settle,
+  puzzles
+} from './engine.js';
+
+const fullDeckMap = new Map(deck().map(c => [c.id, c]));
+const cards = (...ids) => ids.map(id => {
+  const c = fullDeckMap.get(id);
+  assert.ok(c, `无效测试牌面: ${id}`);
+  return c;
+});
+
+describe('牌库、发牌与排序', () => {
+  it('deck() 返回标准48张不重复牌库', () => {
+    const d = deck();
+    assert.equal(d.length, 48);
+    assert.equal(new Set(d.map(c => c.id)).size, 48);
+
+    const byRank = new Map();
+    for (const c of d) byRank.set(c.r, (byRank.get(c.r) || 0) + 1);
+    for (let r = 3; r <= 13; r++) assert.equal(byRank.get(r), 4);
+    assert.equal(byRank.get(14), 3);
+    assert.equal(byRank.get(15), 1);
+  });
+
+  it('deal() 发出三副各16张互不重复手牌', () => {
+    const hands = deal();
+    assert.equal(hands.length, 3);
+    const seen = new Set();
+    for (const h of hands) {
+      assert.equal(h.length, 16);
+      for (const c of h) seen.add(c.id);
+    }
+    assert.equal(seen.size, 48);
+  });
+
+  it('rank() 与 sortCards() 正确映射且不修改原数组', () => {
+    assert.equal(rank(3), '3');
+    assert.equal(rank(10), '10');
+    assert.equal(rank(11), 'J');
+    assert.equal(rank(12), 'Q');
+    assert.equal(rank(13), 'K');
+    assert.equal(rank(14), 'A');
+    assert.equal(rank(15), '2');
+
+    const raw = cards('3♦', '2♠', 'A♣', 'A♠', '10♥');
+    const copy = raw.slice();
+    const sorted = sortCards(raw);
+    assert.deepEqual(raw, copy);
+    assert.deepEqual(sorted.map(c => c.id), ['2♠', 'A♠', 'A♣', '10♥', '3♦']);
+  });
+});
+
+describe('牌型识别 analyze() 与大小比较 beats()', () => {
+  it('正确识别全部合法牌型', () => {
+    assert.deepEqual(
+      { type: analyze(cards('2♠')).type, high: analyze(cards('2♠')).high },
+      { type: '单张', high: 15 }
+    );
+    assert.deepEqual(
+      { type: analyze(cards('A♠', 'A♥')).type, high: analyze(cards('A♠', 'A♥')).high },
+      { type: '对子', high: 14 }
+    );
+    assert.deepEqual(
+      { type: analyze(cards('A♠', 'A♥', 'A♣')).type, high: analyze(cards('A♠', 'A♥', 'A♣')).high },
+      { type: '三张', high: 14 }
+    );
+    // 三带二（带对子 / 带两张散牌含2）
+    const tPair = analyze(cards('K♠', 'K♥', 'K♣', '4♠', '4♥'));
+    assert.equal(tPair.type, '三带二');
+    assert.equal(tPair.high, 13);
+
+    const tMixed = analyze(cards('A♠', 'A♥', 'A♣', '2♠', '3♦'));
+    assert.equal(tMixed.type, '三带二');
+    assert.equal(tMixed.high, 14);
+
+    // 顺子到A
+    const run = analyze(cards('10♠', 'J♥', 'Q♣', 'K♦', 'A♠'));
+    assert.equal(run.type, '顺子');
+    assert.equal(run.high, 14);
+
+    // 连对（2连对及多连对到A）
+    const cp2 = analyze(cards('3♠', '3♥', '4♠', '4♥'));
+    assert.equal(cp2.type, '连对');
+    assert.equal(cp2.high, 4);
+
+    const cp3 = analyze(cards('Q♠', 'Q♥', 'K♠', 'K♥', 'A♠', 'A♥'));
+    assert.equal(cp3.type, '连对');
+    assert.equal(cp3.high, 14);
+
+    // 炸弹
+    const bomb = analyze(cards('K♠', 'K♥', 'K♣', 'K♦'));
+    assert.equal(bomb.type, '炸弹');
+    assert.equal(bomb.high, 13);
+  });
+
+  it('拒绝非法牌型与边界违规', () => {
+    assert.equal(analyze([]), null);
+    assert.equal(analyze(cards('3♠', '4♥', '5♣', '6♦')), null); // 4张顺子非法
+    assert.equal(analyze(cards('J♠', 'Q♥', 'K♣', 'A♠', '2♠')), null); // 顺子含2非法
+    assert.equal(analyze(cards('A♠', '2♠', '3♠', '4♠', '5♠')), null); // A2345非法
+    assert.equal(analyze(cards('3♠', '3♥', '5♠', '5♥')), null); // 不连续对子
+    assert.equal(analyze(cards('7♠', '7♥', '7♣', '7♦', '9♠')), null); // 四带一非法
+    assert.equal(analyze(cards('7♠', '7♥', '7♣', '9♠')), null); // 三带一非法
+    assert.equal(analyze([fullDeckMap.get('8♠'), fullDeckMap.get('8♠')]), null); // 重复牌ID
+  });
+
+  it('beats() 正确处理同型压制、长度匹配、三带二比三张与炸弹压制', () => {
+    const s2 = analyze(cards('2♠'));
+    const sA = analyze(cards('A♠'));
+    assert.equal(beats(s2, null), true);
+    assert.equal(beats(s2, sA), true);
+    assert.equal(beats(sA, s2), false);
+
+    // 三带二只比三张部分，AAA最大
+    const aaa = analyze(cards('A♠', 'A♥', 'A♣', '3♦', '4♣'));
+    const kkk = analyze(cards('K♠', 'K♥', 'K♣', '2♠', 'Q♠'));
+    assert.equal(beats(aaa, kkk), true);
+    assert.equal(beats(kkk, aaa), false);
+
+    // 顺子/连对必须等长
+    const run5a = analyze(cards('3♠', '4♠', '5♠', '6♠', '7♠'));
+    const run5b = analyze(cards('4♥', '5♥', '6♥', '7♥', '8♥'));
+    const run6 = analyze(cards('4♥', '5♥', '6♥', '7♥', '8♥', '9♥'));
+    assert.equal(beats(run5b, run5a), true);
+    assert.equal(beats(run6, run5a), false);
+
+    // 炸弹压制所有非炸弹，炸弹之间比点数
+    const bomb3 = analyze(cards('3♠', '3♥', '3♣', '3♦'));
+    const bombK = analyze(cards('K♠', 'K♥', 'K♣', 'K♦'));
+    assert.equal(beats(bomb3, s2), true);
+    assert.equal(beats(bomb3, aaa), true);
+    assert.equal(beats(bomb3, run6), true);
+    assert.equal(beats(bombK, bomb3), true);
+    assert.equal(beats(bomb3, bombK), false);
+    assert.equal(beats(s2, bomb3), false);
+  });
+});
+
+describe('moves() 穷举合法性与完备性', () => {
+  it('先手穷举包含所有牌型且每手均合法', () => {
+    const hand = cards(
+      '3♠', '3♥', '4♠', '4♥', '5♠', '5♥', '6♠', '7♠',
+      '9♠', '9♥', '9♣', '9♦', '2♠'
+    );
+    const all = moves(hand, null);
+    const types = new Set(all.map(m => m.type));
+    assert.ok(types.has('单张'));
+    assert.ok(types.has('对子'));
+    assert.ok(types.has('三张'));
+    assert.ok(types.has('三带二'));
+    assert.ok(types.has('顺子'));
+    assert.ok(types.has('连对'));
+    assert.ok(types.has('炸弹'));
+
+    const handIds = new Set(hand.map(c => c.id));
+    for (const m of all) {
+      const checked = analyze(m.cards);
+      assert.ok(checked, 'moves 返回了非法牌型');
+      assert.equal(checked.type, m.type);
+      assert.equal(checked.high, m.high);
+      for (const c of m.cards) assert.ok(handIds.has(c.id));
+    }
+  });
+
+  it('跟牌仅返回可压制牌型含炸弹，压不过时返回空数组', () => {
+    const hand = cards('4♠', '4♥', '4♣', '4♦', '6♠', '6♥', '7♠', '7♥', 'K♠');
+    const prevRun = analyze(cards('3♦', '4♦', '5♦', '6♦', '7♦'));
+    // 只有炸弹4444能压顺子（注意4♦不在该测试用同一牌面，但只测逻辑）
+    const beatsRun = moves(hand, prevRun);
+    assert.equal(beatsRun.length, 1);
+    assert.equal(beatsRun[0].type, '炸弹');
+
+    const prevBomb = analyze(cards('K♠', 'K♥', 'K♣', 'K♦'));
+    assert.deepEqual(moves(hand, prevBomb), []);
+  });
+});
+
+describe('计分结算 settle()', () => {
+  it('按剩牌1-16张阶梯计分且免扣为正0', () => {
+    const expected = [0, 0, 0, 5, 5, 5, 5, 5, 10, 10, 10, 10, 10, 15, 15, 15, 30];
+    for (let c = 1; c <= 16; c++) {
+      const p = expected[c];
+      const res = settle([500, 500, 500], [0, c, 2], 0);
+      assert.deepEqual(res.delta, [p, p ? -p : 0, 0]);
+      assert.deepEqual(res.scores, [500 + p, 500 - p, 500]);
+      assert.equal(res.over, false);
+    }
+  });
+
+  it('覆盖每个赢家下标、双家累计、双免扣与输入不可变', () => {
+    const origScores = [500, 500, 500];
+    const origCounts = [0, 16, 13];
+    const r0 = settle(origScores, origCounts, 0);
+    assert.deepEqual(origScores, [500, 500, 500]);
+    assert.deepEqual(origCounts, [0, 16, 13]);
+    assert.deepEqual(r0.scores, [545, 470, 485]);
+    assert.deepEqual(r0.delta, [45, -30, -15]);
+    assert.equal(r0.over, false);
+    assert.deepEqual(r0.leaders, [0]);
+
+    const r1 = settle([500, 500, 500], [8, 0, 3], 1);
+    assert.deepEqual(r1.scores, [490, 515, 495]);
+    assert.deepEqual(r1.delta, [-10, 15, -5]);
+    assert.equal(r1.over, false);
+    assert.deepEqual(r1.leaders, [1]);
+
+    const r2 = settle([500, 500, 500], [15, 7, 0], 2);
+    assert.deepEqual(r2.scores, [485, 495, 520]);
+    assert.deepEqual(r2.delta, [-15, -5, 20]);
+    assert.equal(r2.over, false);
+    assert.deepEqual(r2.leaders, [2]);
+
+    // 双家均剩 1–2 张免扣，分数不变且无 -0
+    const rExempt = settle([500, 500, 500], [0, 1, 2], 0);
+    assert.deepEqual(rExempt.scores, [500, 500, 500]);
+    assert.deepEqual(rExempt.delta, [0, 0, 0]);
+    assert.ok(rExempt.delta.every(d => Object.is(d, 0)));
+    assert.equal(rExempt.over, false);
+    assert.deepEqual(rExempt.leaders, [0, 1, 2]);
+  });
+
+  it('归零封顶、实际收付守恒、并列第一与本局赢家不一定是冠军', () => {
+    // 输家余额不足时封顶到自身余额，赢家仅收实际扣除
+    const rCap1 = settle([500, 10, 500], [0, 16, 12], 0);
+    assert.deepEqual(rCap1.scores, [520, 0, 490]);
+    assert.deepEqual(rCap1.delta, [20, -10, -10]);
+    assert.equal(rCap1.delta[0] + rCap1.delta[1] + rCap1.delta[2], 0);
+    assert.equal(rCap1.over, true);
+    assert.deepEqual(rCap1.leaders, [0]);
+
+    // 两家输家同时触底封顶
+    const rCap2 = settle([500, 4, 8], [0, 7, 13], 0);
+    assert.deepEqual(rCap2.scores, [512, 0, 0]);
+    assert.deepEqual(rCap2.delta, [12, -4, -8]);
+    assert.equal(rCap2.over, true);
+    assert.deepEqual(rCap2.leaders, [0]);
+
+    // 余额已为 0 时实际扣分为 0，避免 -0
+    const rZero = settle([500, 0, 500], [0, 16, 2], 0);
+    assert.deepEqual(rZero.scores, [500, 0, 500]);
+    assert.deepEqual(rZero.delta, [0, 0, 0]);
+    assert.ok(rZero.delta.every(d => Object.is(d, 0)));
+    assert.equal(rZero.over, true);
+    assert.deepEqual(rZero.leaders, [0, 2]);
+
+    // 归零结束且出现最高分并列
+    const rTie = settle([485, 10, 505], [0, 16, 5], 0);
+    assert.deepEqual(rTie.scores, [500, 0, 500]);
+    assert.deepEqual(rTie.delta, [15, -10, -5]);
+    assert.equal(rTie.over, true);
+    assert.deepEqual(rTie.leaders, [0, 2]);
+
+    // 终局时本局赢家（0 号）并非总分冠军（2 号）
+    const rNotChamp = settle([400, 10, 1090], [0, 16, 3], 0);
+    assert.deepEqual(rNotChamp.scores, [415, 0, 1085]);
+    assert.deepEqual(rNotChamp.delta, [15, -10, -5]);
+    assert.equal(rNotChamp.over, true);
+    assert.deepEqual(rNotChamp.leaders, [2]);
+
+    // 非终局时本局赢家同样可能不是当前最高分
+    const rMidLead = settle([450, 500, 550], [0, 5, 2], 0);
+    assert.deepEqual(rMidLead.scores, [455, 495, 550]);
+    assert.deepEqual(rMidLead.delta, [5, -5, 0]);
+    assert.ok(Object.is(rMidLead.delta[2], 0));
+    assert.equal(rMidLead.over, false);
+    assert.deepEqual(rMidLead.leaders, [2]);
+  });
+});
+
+describe('AI 策略、教练与残局题验证', () => {
+  it('困难 AI 下家报单时首出避单或顶大，跟单时顶最大单', () => {
+    const hLead = cards('3♠', '5♠', '5♥', 'K♠');
+    const mLead = choose(hLead, null, 2, [1, 8]);
+    assert.equal(mLead.type, '对子');
+
+    const hFollow = cards('7♠', 'Q♠', 'A♠');
+    const prev = analyze(cards('6♦'));
+    const mFollow = choose(hFollow, prev, 2, [1, 7]);
+    assert.equal(mFollow.type, '单张');
+    assert.equal(mFollow.high, 14);
+  });
+
+  it('coach() 返回合法建议与中文战术理由', () => {
+    const h = cards('2♠', '6♠', '6♥');
+    const c1 = coach(h, null, [1, 2]);
+    assert.ok(c1.move);
+    assert.equal(c1.move.high, 15);
+    assert.ok(typeof c1.reason === 'string' && c1.reason.length > 4);
+
+    const c2 = coach(cards('3♠', '4♥'), analyze(cards('2♠')), [5, 5]);
+    assert.equal(c2.move, null);
+    assert.ok(c2.reason.includes('不出'));
+  });
+
+  it('所有残局题牌面合法不重复，且玩家按教练/困难策略均可战胜困难AI', () => {
+    assert.ok(puzzles.length >= 3);
+    for (const p of puzzles) {
+      assert.ok(p.name && p.tip && p.hands.length === 3);
+      const seen = new Set();
+      for (const h of p.hands) {
+        assert.ok(h.length > 0);
+        for (const c of h) {
+          assert.ok(fullDeckMap.has(c.id), `${p.name} 含非法牌 ${c.id}`);
+          assert.ok(!seen.has(c.id), `${p.name} 含重复牌 ${c.id}`);
+          seen.add(c.id);
+        }
+      }
+
+      // 完整模拟残局：0号按 coach 出牌，1/2号为困难AI
+      const hands = p.hands.map(h => h.slice());
+      let turn = 0;
+      let prev = null;
+      let lastPlayer = -1;
+      let passes = 0;
+      let steps = 0;
+
+      while (steps++ < 100) {
+        const nextIdx = (turn + 1) % 3;
+        const prevIdx = (turn + 2) % 3;
+        const rem = [hands[nextIdx].length, hands[prevIdx].length];
+        const m = turn === 0
+          ? coach(hands[0], prev, rem).move
+          : choose(hands[turn], prev, 2, rem);
+
+        if (m) {
+          assert.ok(beats(m, prev), `${p.name} 出牌不合法`);
+          const drop = new Set(m.cards.map(c => c.id));
+          hands[turn] = hands[turn].filter(c => !drop.has(c.id));
+          prev = m;
+          lastPlayer = turn;
+          passes = 0;
+          if (hands[turn].length === 0) break;
+        } else {
+          assert.ok(prev !== null, `${p.name} 先手不能过牌`);
+          passes++;
+          if (passes === 2) {
+            prev = null;
+            passes = 0;
+          }
+        }
+        turn = (turn + 1) % 3;
+        if (passes === 0 && prev && turn === lastPlayer) {
+          prev = null;
+        }
+      }
+
+      assert.equal(hands[0].length, 0, `${p.name} 玩家未能获胜`);
+    }
+  });
+});
+
+describe('完整单局与整场对局模拟', () => {
+  function playOneRound(levels, startPlayer) {
+    const hands = deal();
+    let turn = startPlayer;
+    let prev = null;
+    let passes = 0;
+    let playedCount = 0;
+    let steps = 0;
+
+    while (steps++ < 300) {
+      const nextIdx = (turn + 1) % 3;
+      const prevIdx = (turn + 2) % 3;
+      const rem = [hands[nextIdx].length, hands[prevIdx].length];
+      const m = choose(hands[turn], prev, levels[turn], rem);
+
+      if (prev === null) {
+        assert.ok(m !== null, '先手必须出牌');
+      }
+
+      if (m) {
+        const checked = analyze(m.cards);
+        assert.ok(checked, 'AI 出牌必须为有效牌型');
+        assert.ok(beats(checked, prev), 'AI 出牌必须压过上家');
+        const beforeLen = hands[turn].length;
+        const drop = new Set(m.cards.map(c => c.id));
+        hands[turn] = hands[turn].filter(c => !drop.has(c.id));
+        assert.equal(hands[turn].length, beforeLen - m.cards.length);
+        playedCount += m.cards.length;
+        prev = checked;
+        passes = 0;
+
+        if (hands[turn].length === 0) {
+          const leftTotal = hands[0].length + hands[1].length + hands[2].length;
+          assert.equal(playedCount + leftTotal, 48);
+          return { winner: turn, counts: hands.map(h => h.length) };
+        }
+      } else {
+        passes++;
+        if (passes === 2) {
+          prev = null;
+          passes = 0;
+        }
+      }
+      turn = (turn + 1) % 3;
+    }
+
+    assert.fail('单局模拟超时未结束');
+  }
+
+  it('连续模拟 30 局混合难度 AI 对战，全部合法完赛', () => {
+    const combos = [
+      [0, 1, 2],
+      [2, 2, 2],
+      [1, 0, 2]
+    ];
+    for (let i = 0; i < 30; i++) {
+      const res = playOneRound(combos[i % combos.length], i % 3);
+      assert.equal(res.counts[res.winner], 0);
+    }
+  });
+
+  it('确定性合法计分序列完整推进至归零终局，总分守恒 1500', () => {
+    const pattern = [
+      { winner: 0, counts: [0, 16, 13] },
+      { winner: 2, counts: [8, 16, 0] },
+      { winner: 1, counts: [5, 0, 1] },
+      { winner: 0, counts: [0, 1, 2] },
+      { winner: 2, counts: [3, 15, 0] },
+    ];
+    let scores = [500, 500, 500];
+    let leader = 0;
+    let rounds = 0;
+    let lastResult = null;
+    const winnersSeen = new Set();
+
+    while (rounds < 100) {
+      const { winner, counts } = pattern[rounds % pattern.length];
+      assert.equal(counts[winner], 0);
+      assert.ok(counts.every((c, i) => i === winner || (c >= 1 && c <= 16)));
+      lastResult = settle(scores, counts, winner);
+      scores = lastResult.scores;
+      rounds++;
+      winnersSeen.add(winner);
+      assert.equal(scores[0] + scores[1] + scores[2], 1500);
+      assert.ok(scores.every(s => s >= 0));
+      leader = winner;
+      if (lastResult.over) break;
+    }
+
+    assert.equal(rounds, 36);
+    assert.ok(lastResult.over, '整场应在有限局数内归零结束');
+    assert.deepEqual(scores, [700, 0, 800]);
+    assert.deepEqual(lastResult.leaders, [2]);
+    assert.equal(leader, 0);
+    assert.equal(winnersSeen.size, 3);
+  });
+});

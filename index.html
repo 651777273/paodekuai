@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d2a26" />
+    <title>跑得快 · 十六张</title>
+  </head>
+  <body>
+    <div id="app" class="app" data-mode="normal">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand" aria-label="跑得快">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="4" y="6" width="15" height="20" rx="2.5" transform="rotate(-8 4 6)" fill="#163c36" stroke="#d4af63" stroke-width="1.4" />
+                <rect x="12" y="5" width="16" height="22" rx="2.5" fill="#fbf6ea" stroke="#d4af63" stroke-width="1.4" />
+                <path d="M20 11.2C20 11.2 15.8 14.5 15.8 17.2C15.8 18.8 17 19.8 18.3 19.8C19.1 19.8 19.6 19.4 20 18.9C20.4 19.4 20.9 19.8 21.7 19.8C23 19.8 24.2 18.8 24.2 17.2C24.2 14.5 20 11.2 20 11.2Z" fill="#0f2d28" />
+                <path d="M20 18.5L18.4 22H21.6L20 18.5Z" fill="#0f2d28" />
+              </svg>
+            </span>
+            <h1 class="brand-title">跑得快</h1>
+          </div>
+          <span id="round-pill" class="round-pill">第 1 局</span>
+        </div>
+
+        <nav class="mode-switch" role="tablist" aria-label="游戏模式">
+          <button class="mode-btn is-active" type="button" role="tab" aria-selected="true" data-mode="normal">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3.5" y="3" width="9.5" height="13.5" rx="1.8" stroke="currentColor" stroke-width="1.5" />
+              <path d="M13 5.5H14.8C15.8 5.5 16.5 6.2 16.5 7.2V15.3C16.5 16.3 15.8 17 14.8 17H8.8C7.8 17 7.1 16.5 7.1 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M8.25 7.5L6.5 10L8.25 12.5L10 10L8.25 7.5Z" fill="currentColor" />
+            </svg>
+            <span>普通模式</span>
+          </button>
+          <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="training">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.8" stroke="currentColor" stroke-width="1.5" />
+              <circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10 2.5V5M10 15V17.5M2.5 10H5M15 10H17.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <span>训练模式</span>
+          </button>
+          <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="god">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M2.2 10C3.9 6.7 6.7 5 10 5C13.3 5 16.1 6.7 17.8 10C16.1 13.3 13.3 15 10 15C6.7 15 3.9 13.3 2.2 10Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              <circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <span>上帝模式</span>
+          </button>
+        </nav>
+
+        <div class="topbar-right">
+          <label class="diff-wrap" for="difficulty-select">
+            <span class="diff-label">难度</span>
+            <select id="difficulty-select" class="diff-select" aria-label="AI 难度">
+              <option value="0">简单</option>
+              <option value="1" selected>中等</option>
+              <option value="2">困难</option>
+            </select>
+            <svg class="diff-caret" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </label>
+
+          <button id="btn-restart" class="icon-btn" type="button" title="重新开始对局" aria-label="重新开始对局">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16.2 10A6.2 6.2 0 1 1 14.3 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <path d="M14.5 2.8V5.8H11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+
+          <button id="btn-sound" class="icon-btn is-active" type="button" title="音效开关" aria-label="音效开关" aria-pressed="true">
+            <svg class="ui-icon icon-sound-on" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3.5 7.8H6.6L10.5 4.5V15.5L6.6 12.2H3.5V7.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M13.3 7.3C14.3 8.1 14.8 9 14.8 10C14.8 11 14.3 11.9 13.3 12.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M15.4 5.2C16.9 6.4 17.6 8 17.6 10C17.6 12 16.9 13.6 15.4 14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <svg class="ui-icon icon-sound-off" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3.5 7.8H6.6L10.5 4.5V15.5L6.6 12.2H3.5V7.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M13.5 7.5L17.5 12.5M17.5 7.5L13.5 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <button id="btn-rules" class="icon-btn" type="button" title="游戏规则" aria-label="游戏规则">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8.1 7.6C8.1 6.6 8.9 5.9 10 5.9C11.1 5.9 11.9 6.6 11.9 7.6C11.9 8.4 11.4 8.9 10.6 9.4C10.1 9.7 9.9 10 9.9 10.7V11.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <circle cx="9.95" cy="13.9" r="0.9" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <div id="table-stage" class="table-stage" aria-hidden="true"></div>
+
+        <div class="table-watermark" aria-hidden="true">
+          <div class="watermark-emblem">
+            <span class="watermark-title">跑得快</span>
+            <span class="watermark-divider"></span>
+            <span class="watermark-sub">十六张 · 雅局</span>
+          </div>
+        </div>
+
+        <div class="game-layer">
+          <section id="insight" class="insight-bar" aria-label="局势明大分析" hidden></section>
+          <section id="training-bar" class="training-bar" aria-label="训练工具" hidden>
+            <div class="counter-wrap">
+              <span class="counter-tag">外牌记牌</span>
+              <div id="card-counter" class="counter-strip" aria-label="剩余外牌统计"></div>
+            </div>
+            <div class="training-tools">
+              <button id="btn-coach-toggle" class="pill-btn is-active" type="button" aria-pressed="true">
+                <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <path d="M9 2.5C6.2 2.5 4.2 4.5 4.2 7.1C4.2 8.8 5 10.1 6.2 11.1L6.6 13H11.4L11.8 11.1C13 10.1 13.8 8.8 13.8 7.1C13.8 4.5 11.8 2.5 9 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                  <path d="M7.2 15.2H10.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+                <span>战术建议</span>
+              </button>
+              <button id="btn-quiz" class="pill-btn" type="button">
+                <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <rect x="2.8" y="3" width="12.4" height="12" rx="2.2" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M6 7.5H12M6 10.8H9.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+                <span>记牌小测</span>
+              </button>
+              <button id="btn-puzzles" class="pill-btn" type="button">
+                <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <path d="M9 2.6L11 6.7L15.5 7.3L12.2 10.4L13 14.9L9 12.7L5 14.9L5.8 10.4L2.5 7.3L7 6.7L9 2.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                </svg>
+                <span>残局挑战</span>
+              </button>
+            </div>
+          </section>
+
+          <div id="puzzle-banner" class="puzzle-banner" hidden>
+            <div class="puzzle-banner-info">
+              <span class="puzzle-badge">残局挑战</span>
+              <strong id="puzzle-title" class="puzzle-title"></strong>
+              <span id="puzzle-tip" class="puzzle-tip"></span>
+            </div>
+            <div class="puzzle-banner-actions">
+              <button id="btn-puzzle-retry" class="pill-btn" type="button">重试残局</button>
+              <button id="btn-puzzle-switch" class="pill-btn" type="button">切换残局</button>
+              <button id="btn-puzzle-exit" class="pill-btn pill-btn-gold" type="button">返回原局</button>
+            </div>
+          </div>
+
+          <section id="round-history" class="round-history" aria-label="本局已出牌记录" hidden></section>
+          <section class="opponents-row" aria-label="对手">
+            <article class="seat seat-opp seat-left" id="seat-2" data-seat="2">
+              <div class="seat-profile">
+                <div class="avatar-frame" id="avatar-2"></div>
+                <div class="seat-meta">
+                  <div class="seat-name-row">
+                    <span class="seat-name" id="name-2">陆沉舟</span>
+                    <span class="seat-role">上家</span>
+                    <span class="turn-tag" id="turn-tag-2" hidden>出牌中</span>
+                  </div>
+                  <div class="seat-stats">
+                    <span class="score-chip" id="score-2"></span>
+                    <span class="count-chip" id="count-2">16张</span>
+                  </div>
+                </div>
+              </div>
+              <div class="opp-hand opp-hand-left" id="opp-hand-2" aria-label="陆沉舟手牌"></div>
+            </article>
+
+            <article class="seat seat-opp seat-right" id="seat-1" data-seat="1">
+              <div class="opp-hand opp-hand-right" id="opp-hand-1" aria-label="苏清澜手牌"></div>
+              <div class="seat-profile">
+                <div class="avatar-frame" id="avatar-1"></div>
+                <div class="seat-meta">
+                  <div class="seat-name-row">
+                    <span class="turn-tag" id="turn-tag-1" hidden>出牌中</span>
+                    <span class="seat-role">下家</span>
+                    <span class="seat-name" id="name-1">苏清澜</span>
+                  </div>
+                  <div class="seat-stats">
+                    <span class="count-chip" id="count-1">16张</span>
+                    <span class="score-chip" id="score-1"></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section class="arena" aria-label="牌桌出牌区">
+            <div id="turn-banner" class="turn-banner" role="status" aria-live="polite"></div>
+
+            <div class="trick-grid">
+              <div class="play-slot play-slot-left" id="play-slot-2" aria-label="陆沉舟出牌"></div>
+              <div class="play-slot play-slot-center" id="play-slot-0" aria-label="我的出牌"></div>
+              <div class="play-slot play-slot-right" id="play-slot-1" aria-label="苏清澜出牌"></div>
+            </div>
+
+            <aside id="coach-panel" class="coach-panel" aria-label="动态战术建议" hidden>
+              <div class="coach-head">
+                <span class="coach-badge">战术建议</span>
+                <strong id="coach-move-text" class="coach-move-text"></strong>
+                <button id="btn-coach-apply" class="coach-apply-btn" type="button" hidden>选中建议牌</button>
+              </div>
+              <p id="coach-reason" class="coach-reason"></p>
+            </aside>
+          </section>
+
+          <section class="player-zone" aria-label="我的手牌与操作">
+            <div class="controls-bar">
+              <div class="seat seat-human" id="seat-0" data-seat="0">
+                <div class="avatar-frame avatar-human" id="avatar-0"></div>
+                <div class="seat-meta">
+                  <div class="seat-name-row">
+                    <span class="seat-name" id="name-0">我</span>
+                    <span class="turn-tag" id="turn-tag-0" hidden>轮到你</span>
+                  </div>
+                  <div class="seat-stats">
+                    <span class="score-chip" id="score-0"></span>
+                    <span class="count-chip" id="count-0">16张</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="action-cluster">
+                <div id="selection-hint" class="selection-hint" aria-live="polite"></div>
+                <div class="action-row">
+                  <button id="btn-pass" class="act-btn act-secondary" type="button">
+                    <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                      <circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.5" />
+                      <path d="M4.8 13.2L13.2 4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                    </svg>
+                    <span>不出</span>
+                  </button>
+
+                  <button id="btn-clear" class="act-btn act-ghost" type="button">
+                    <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.5H12A3.2 3.2 0 0 1 12 12.9H7.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                      <path d="M6.8 4.2L4.3 6.5L6.8 8.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>重选</span>
+                  </button>
+
+                  <button id="btn-hint" class="act-btn act-secondary" type="button">
+                    <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                      <path d="M9 2.4C6.3 2.4 4.4 4.3 4.4 6.9C4.4 8.5 5.1 9.7 6.3 10.6L6.7 12.6H11.3L11.7 10.6C12.9 9.7 13.6 8.5 13.6 6.9C13.6 4.3 11.7 2.4 9 2.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                      <path d="M7.3 14.9H10.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                    </svg>
+                    <span>提示</span>
+                  </button>
+
+                  <button id="btn-play" class="act-btn act-primary" type="button">
+                    <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                      <path d="M9 13.8V4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                      <path d="M5 8L9 4L13 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>出牌</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="controls-spacer" aria-hidden="true"></div>
+            </div>
+
+            <div class="hand-stage">
+              <div id="player-hand" class="player-hand" role="group" aria-label="我的手牌"></div>
+            </div>
+          </section>
+        </div>
+
+        <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+      </main>
+
+      <div id="modal-backdrop" class="modal-backdrop" hidden>
+        <div id="modal-rules" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rules-title" hidden>
+          <div class="modal-header">
+            <h2 id="rules-title" class="modal-title">跑得快 · 规则说明</h2>
+            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body rules-body">
+            <div class="rule-block">
+              <h3>牌组与轮转</h3>
+              <p>共 48 张牌：3–K 各 4 张，A 共 3 张，最大单牌 2 仅 1 张，每人发 16 张。按「你 → 右家 → 左家」逆时针发牌与出牌；首局由你先手，后续每局由上局赢家领出。</p>
+            </div>
+            <div class="rule-block">
+              <h3>合法牌型与大小</h3>
+              <ul>
+                <li><strong>基础牌型</strong>：单张、对子、三张、三带二（附带任意两张副牌，可不成对，只比较三张点数，AAA 最大）。</li>
+                <li><strong>顺牌</strong>：顺子（5 张及以上连续单牌）、连对（2 对及以上连续对子），均最大连至 A，不可含 2。</li>
+                <li><strong>飞机</strong>：2 个连续三张带 4 张（共 10 张）或 3 个连续三张带 6 张（共 15 张）；机身 3~A 不可含 2，副牌任意（可成对、可散、可含 2，不可用机身点数补副牌），多种解读取最高合法机身，仅同长度比机身最高点，炸弹可压。</li>
+                <li><strong>炸弹</strong>：仅四张同点 3~K（3333 最小，KKKK 为全游戏最大牌），可压制所有非炸弹（含单张 2），炸弹仅能由更大的炸弹压制。</li>
+                <li><strong>跟牌与过牌</strong>：非炸弹须同牌型同张数且点数更大；实行<strong>能管必管</strong>（含需拆牌或仅剩炸弹可压），完全无牌可管才可「不出」，连续两家不出后由最后出牌者重新领出。</li>
+              </ul>
+            </div>
+            <div class="rule-block">
+              <h3>计分与胜负</h3>
+              <p><strong>积分结算：</strong>初始各 500 分。<strong>炸弹计分：</strong>一墩最后出牌为炸弹且两家均过、重获牌权时，另两家各付 10 分（被更大炸弹压制则仅最终炸弹得分），中途归零立即终局且不额外算剩牌；若以炸弹作为最后一手打光手牌，同样先收两家各 10 分再结算本局剩牌（两步各自最多扣到 0 分，即使末手炸弹致人归零也完成本局两步结算）。<strong>剩牌结算：</strong>先出完（0 张）为唯一赢家；输家剩 1–2 张免扣，3–7 张扣 5 分，8–12 张扣 10 分，13–15 张扣 15 分，16 张一张未出加倍扣 30 分，最多扣到 0 分，赢家收取两人实际扣分总和。任一人归零整场结束，最高分胜（可并列）；否则下局由本局赢家先出。</p>
+            </div>
+            <div class="rule-block">
+              <h3>模式与操作</h3>
+              <p>手牌支持<strong>单击选牌</strong>与<strong>按住横向滑动连选</strong>。快捷键：<kbd>Enter</kbd> / <kbd>Space</kbd> 出牌，<kbd>H</kbd> 提示，<kbd>P</kbd> 不出（仅无牌可管时可用，有牌必管时禁用），<kbd>Esc</kbd> 清空选牌或关闭弹窗。</p>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="act-btn act-primary" type="button" data-close-modal>知道了</button>
+          </div>
+        </div>
+
+        <div id="modal-settlement" class="modal-card modal-settlement" role="dialog" aria-modal="true" aria-labelledby="settlement-title" hidden>
+          <div class="modal-header">
+            <div class="settlement-heading">
+              <span id="settlement-tag" class="settlement-tag"></span>
+              <h2 id="settlement-title" class="modal-title"></h2>
+            </div>
+          </div>
+          <div id="settlement-body" class="modal-body"></div>
+          <div id="settlement-footer" class="modal-footer"></div>
+        </div>
+
+        <div id="modal-confirm" class="modal-card modal-compact" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+          <div class="modal-header">
+            <h2 id="confirm-title" class="modal-title">重新开始对局</h2>
+            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="confirm-message" class="confirm-message">确认开始新的一场对局吗？当前局数与 500 分积分进度将被重置。</p>
+          </div>
+          <div class="modal-footer">
+            <button class="act-btn act-secondary" type="button" data-close-modal>取消</button>
+            <button id="btn-confirm-restart" class="act-btn act-primary" type="button">确认重开</button>
+          </div>
+        </div>
+
+        <div id="modal-puzzles" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="puzzles-title" hidden>
+          <div class="modal-header">
+            <h2 id="puzzles-title" class="modal-title">残局挑战</h2>
+            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p class="modal-lead">进入残局会自动保留当前对局进度，随时可点击「返回原局」继续。</p>
+            <div id="puzzle-list" class="puzzle-list"></div>
+          </div>
+        </div>
+
+        <div id="modal-quiz" class="modal-card modal-compact" role="dialog" aria-modal="true" aria-labelledby="quiz-title" hidden>
+          <div class="modal-header">
+            <div class="quiz-heading">
+              <h2 id="quiz-title" class="modal-title">记牌小测</h2>
+              <span id="quiz-stats" class="quiz-stats">正确 0 / 0</span>
+            </div>
+            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="quiz-question" class="quiz-question"></p>
+            <div id="quiz-options" class="quiz-options"></div>
+            <div id="quiz-feedback" class="quiz-feedback" hidden></div>
+          </div>
+          <div class="modal-footer">
+            <button class="act-btn act-secondary" type="button" data-close-modal>返回牌局</button>
+            <button id="btn-quiz-next" class="act-btn act-primary" type="button">换一题</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
