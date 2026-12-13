@@ -42,12 +42,36 @@ async function run() {
   });
 
   try {
+    await page.route('**/engine.js*', async route => {
+      const resp = await route.fetch();
+      const orig = await resp.text();
+      const patched =
+        orig.replace(/export\s+function\s+deal\s*\(/, 'function __origDeal(') +
+        '\nexport function deal(...args) {\n' +
+        '  const sample = __origDeal(...args);\n' +
+        '  const byId = new Map(deck().map(c => [c.id, c]));\n' +
+        '  const pick = ids => ids.map(id => byId.get(id)).filter(Boolean);\n' +
+        '  const hands = [\n' +
+        "    pick(['A♠', 'A♥', '6♠', '6♥', '5♠', '5♥']),\n" +
+        "    pick(['2♠', '8♠', '8♥', '7♠', '7♥']),\n" +
+        "    pick(['K♠', 'K♥']),\n" +
+        '  ];\n' +
+        '  if (Array.isArray(sample)) return hands;\n' +
+        '  return { ...sample, hands, firstSeat: 0 };\n' +
+        '}\n';
+      await route.fulfill({
+        status: resp.status(),
+        headers: resp.headers(),
+        contentType: 'application/javascript; charset=utf-8',
+        body: patched,
+      });
+    });
     await page.goto(URL, { waitUntil: 'networkidle', timeout: 20000 });
     await page.locator('#player-hand .hand-card').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.waitForTimeout(550);
 
     const initHand = await getHand(page);
-    assert.equal(initHand.length, 16, '初始手牌应为16张');
+    assert.equal(initHand.length, 6, '初始固定手牌应为6张');
 
     // 1. 真实指针点击第一张左上方选中，再点重选恢复
     const firstCard = page.locator('#player-hand .hand-card').first();
@@ -58,17 +82,11 @@ async function run() {
     await page.waitForTimeout(200);
     assert.equal(await page.locator('#player-hand .hand-card.is-selected').count(), 0, '点击重选后应清空选中');
 
-    // 2. 切入训练并进入第4关残局（AA 5566）
+    // 2. 切入训练模式（使用固定手牌 AA 5566）
     await page.locator('.mode-btn[data-mode="training"]').click();
     await page.locator('#training-bar').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#btn-puzzles').click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#puzzle-list .puzzle-item').nth(3).click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#puzzle-banner').waitFor({ state: 'visible', timeout: 5000 });
-    await page.waitForTimeout(550);
-    assert.equal(await page.locator('#player-hand .hand-card').count(), 6, '第4关残局玩家应为6张牌');
-
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#player-hand .hand-card').count(), 6, '玩家应为6张牌');
     // 3. 点击 A♠、A♥ 左上露出区域并出牌，随后立刻打开记牌小测
     const cardAS = page.locator('#player-hand .hand-card[data-card-id="A♠"]');
     const cardAH = page.locator('#player-hand .hand-card[data-card-id="A♥"]');
@@ -118,37 +136,12 @@ async function run() {
     await page.locator('#btn-play').click();
     await page.locator('#modal-settlement').waitFor({ state: 'visible', timeout: 6000 });
     await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(QA_DIR, 'reg-01-puzzle4-settlement.png') });
+    await page.screenshot({ path: path.join(QA_DIR, 'reg-01-settlement.png') });
 
-    // 5. 依次进入残局五（十张飞机）与残局六（十五张飞机）并验证一键破局
-    for (const expectedCount of [10, 15]) {
-      await page.click('#settlement-footer [data-action="puzzle-next"]');
-      await page.waitForSelector('#modal-settlement', { state: 'hidden' });
-      await page.waitForFunction(
-        (n) => document.querySelectorAll('#player-hand .hand-card').length === n,
-        expectedCount
-      );
-      assert.equal(await page.locator('#player-hand .hand-card').count(), expectedCount);
-      await page.click('#btn-hint');
-      assert.equal(await page.locator('#player-hand .hand-card.is-selected').count(), expectedCount);
-      await page.click('#btn-play');
-      await page.waitForSelector('#modal-settlement', { state: 'visible' });
-      assert.match((await page.locator('#settlement-title').textContent()) || '', /破局成功/);
-    }
-
-    // 6. 结算点更多残局列表 -> Esc必须回到结算 -> 退出残局复原原局
-    await page.locator('#settlement-footer button', { hasText: '更多残局' }).click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'visible', timeout: 5000 });
-    await page.waitForTimeout(250);
-    await page.keyboard.press('Escape');
-    await page.locator('#modal-puzzles').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#modal-settlement').waitFor({ state: 'visible', timeout: 5000 });
-
-    await page.locator('#settlement-footer [data-action="puzzle-exit"]').click();
+    // 5. 点击开始下一局清掉结算弹窗
+    await page.locator('#settlement-footer button', { hasText: '开始下一局' }).click();
     await page.locator('#modal-settlement').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#puzzle-banner').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.waitForTimeout(400);
-    assert.deepEqual(await getHand(page), initHand, '退出残局后原局手牌未复原');
+    await page.waitForTimeout(350);
 
     // 6. 390x844 移动端上帝与训练模式截图
     await page.setViewportSize({ width: 390, height: 844 });

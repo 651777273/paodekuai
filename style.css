@@ -416,7 +416,7 @@ select:focus-visible {
   gap: 6px;
 }
 
-/* ==================== TRAINING BAR & PUZZLE BANNER ==================== */
+/* ==================== TRAINING BAR ==================== */
 .training-bar {
   flex-shrink: 0;
   display: flex;
@@ -543,80 +543,6 @@ select:focus-visible {
   color: var(--ink-dark);
   background: linear-gradient(180deg, var(--cream-50) 0%, var(--cream-200) 100%);
   border-color: var(--gold-300);
-}
-
-.pill-btn-gold {
-  color: #1c1306;
-  background: linear-gradient(180deg, var(--gold-300) 0%, var(--gold-400) 100%);
-  border-color: var(--gold-200);
-  font-weight: 700;
-}
-
-.pill-btn-gold:hover {
-  filter: brightness(1.06);
-}
-
-.puzzle-banner {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 5px 12px;
-  border-radius: 12px;
-  background: linear-gradient(90deg, rgba(253, 249, 238, 0.94) 0%, rgba(243, 232, 206, 0.92) 100%);
-  border: 1px solid rgba(190, 142, 51, 0.58);
-  color: var(--ink-dark);
-  box-shadow: var(--shadow-sm);
-}
-
-.puzzle-banner-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.puzzle-badge {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--jade-800);
-  color: var(--gold-200);
-}
-
-.puzzle-title {
-  font-size: 13px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.puzzle-tip {
-  font-size: 12px;
-  color: var(--ink-mid);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.puzzle-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.puzzle-banner .pill-btn:not(.pill-btn-gold) {
-  color: var(--ink-dark);
-  background: rgba(19, 59, 52, 0.08);
-  border-color: rgba(19, 59, 52, 0.24);
-}
-
-.puzzle-banner .pill-btn:not(.pill-btn-gold):hover {
-  background: rgba(19, 59, 52, 0.16);
 }
 
 /* ==================== OPPONENTS ROW ==================== */
@@ -1369,7 +1295,6 @@ select:focus-visible {
   background: rgba(246, 238, 220, 0.6);
 }
 
-.modal-lead,
 .confirm-message,
 .settlement-note {
   margin: 0 0 12px;
@@ -1561,61 +1486,6 @@ select:focus-visible {
   border-radius: 999px;
   background: rgba(31, 122, 83, 0.12);
   border: 1px solid rgba(31, 122, 83, 0.28);
-}
-
-/* Puzzles Modal */
-.puzzle-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.puzzle-item {
-  width: 100%;
-  text-align: left;
-  padding: 11px 13px;
-  border-radius: 13px;
-  background: rgba(255, 253, 248, 0.8);
-  border: 1px solid rgba(142, 100, 29, 0.26);
-  transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
-}
-
-.puzzle-item:hover {
-  background: #fffdf7;
-  border-color: var(--gold-500);
-  transform: translateY(-1px);
-}
-
-.puzzle-item.is-current {
-  background: linear-gradient(180deg, #fff8e2, #f7e9c2);
-  border-color: var(--gold-500);
-}
-
-.puzzle-item-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.puzzle-item-head strong {
-  font-size: 14px;
-  color: var(--ink-dark);
-}
-
-.puzzle-meta {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--gold-600);
-  white-space: nowrap;
-}
-
-.puzzle-item-tip {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--ink-mid);
 }
 
 /* Quiz Modal */
@@ -1816,10 +1686,6 @@ select:focus-visible {
 
   .counter-num {
     font-size: 11px;
-  }
-
-  .puzzle-banner {
-    padding: 4px 10px;
   }
 
   .seat-profile {
@@ -2042,21 +1908,6 @@ select:focus-visible {
     height: 26px;
     padding: 0 8px;
     font-size: 11px;
-  }
-
-  .puzzle-banner {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-    padding: 6px 8px;
-  }
-
-  .puzzle-tip {
-    display: none;
-  }
-
-  .puzzle-banner-actions {
-    justify-content: flex-end;
   }
 
   .opponents-row {
@@ -3359,4 +3210,185 @@ select:focus-visible {
     padding: 8px 10px;
     font-size: 11px;
   }
+}
+
+.insight-bar.is-insight-masked .insight-val {
+  display: none !important;
+}
+
+.insight-bar.is-insight-masked .insight-chip,
+.insight-bar.is-insight-masked .insight-chip.is-mine,
+.insight-bar.is-insight-masked .insight-chip.is-opp,
+.insight-bar.is-insight-masked .insight-chip.is-uncertain,
+.insight-bar.is-insight-masked .insight-chip.is-none {
+  border-style: solid;
+  border-color: rgba(217, 181, 102, 0.34);
+  background: rgba(16, 52, 38, 0.78);
+  color: #f3f7f2;
+}
+
+.insight-bar.is-insight-masked .insight-details {
+  display: none !important;
+}
+
+.insight-bar.is-insight-masked ~ .counter-strip .counter-num,
+#insight.is-insight-masked + #training-bar .counter-strip .counter-num {
+  visibility: hidden !important;
+}
+
+.insight-bar.is-insight-masked ~ #training-bar .counter-cell,
+.insight-bar.is-insight-masked ~ #training-bar .counter-cell.is-zero,
+.insight-bar.is-insight-masked ~ #training-bar .counter-cell.is-hot,
+#insight.is-insight-masked + #training-bar .counter-cell,
+#insight.is-insight-masked + #training-bar .counter-cell.is-zero,
+#insight.is-insight-masked + #training-bar .counter-cell.is-hot {
+  border-color: rgba(217, 181, 102, 0.28);
+  background: rgba(16, 52, 38, 0.72);
+  color: #eef5ee;
+}
+
+.insight-mask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 181, 102, 0.45);
+  background: rgba(16, 52, 38, 0.85);
+  color: #f6dc96;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.insight-mask-btn:hover {
+  border-color: rgba(244, 214, 134, 0.8);
+  background: rgba(24, 72, 52, 0.95);
+}
+
+.insight-bar.is-insight-masked .insight-mask-btn {
+  background: rgba(217, 181, 102, 0.24);
+  border-color: #f4d686;
+}
+
+@media (min-width: 721px) {
+  .insight-bar {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .insight-chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: visible;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+
+  .insight-chip {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+
+  .insight-val,
+  .insight-chip-dom .insight-val {
+    max-width: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .insight-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 4px 5px;
+    padding: 4px 6px;
+  }
+
+  .insight-chips {
+    grid-area: 1 / 1 / span 2 / 2;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, auto);
+    gap: 4px;
+    flex: none;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  .insight-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 3px;
+    width: 100%;
+    min-width: 0;
+    padding: 3px 5px;
+    border-radius: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .insight-val,
+  .insight-chip-dom .insight-val {
+    max-width: none;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .insight-bar > .insight-mask-btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: stretch;
+    align-self: stretch;
+  }
+
+  .insight-bar.is-insight-masked > .insight-mask-btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: stretch;
+    align-self: stretch;
+  }
+
+  .insight-bar > .insight-details {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: stretch;
+    align-self: stretch;
+  }
+
+  .insight-mask-btn,
+  .insight-summary-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 3px 6px;
+  }
+}
+
+@media (min-width: 375px) and (max-width: 720px) {
+  .insight-bar,
+  .insight-chip,
+  .insight-mask-btn,
+  .insight-summary-btn {
+    font-size: 11px;
+  }
+}
+
+#insight.is-insight-masked + #training-bar .counter-cell,
+#insight.is-insight-masked + #training-bar .counter-cell.is-zero {
+  opacity: 1;
+}
+
+#insight.is-insight-masked + #training-bar .counter-cell .counter-rank,
+#insight.is-insight-masked + #training-bar .counter-cell.is-hot .counter-rank {
+  color: inherit;
 }

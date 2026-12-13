@@ -125,27 +125,8 @@
                 </svg>
                 <span>记牌小测</span>
               </button>
-              <button id="btn-puzzles" class="pill-btn" type="button">
-                <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                  <path d="M9 2.6L11 6.7L15.5 7.3L12.2 10.4L13 14.9L9 12.7L5 14.9L5.8 10.4L2.5 7.3L7 6.7L9 2.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                </svg>
-                <span>残局挑战</span>
-              </button>
             </div>
           </section>
-
-          <div id="puzzle-banner" class="puzzle-banner" hidden>
-            <div class="puzzle-banner-info">
-              <span class="puzzle-badge">残局挑战</span>
-              <strong id="puzzle-title" class="puzzle-title"></strong>
-              <span id="puzzle-tip" class="puzzle-tip"></span>
-            </div>
-            <div class="puzzle-banner-actions">
-              <button id="btn-puzzle-retry" class="pill-btn" type="button">重试残局</button>
-              <button id="btn-puzzle-switch" class="pill-btn" type="button">切换残局</button>
-              <button id="btn-puzzle-exit" class="pill-btn pill-btn-gold" type="button">返回原局</button>
-            </div>
-          </div>
 
           <section id="round-history" class="round-history" aria-label="本局已出牌记录" hidden></section>
           <section class="opponents-row" aria-label="对手">
@@ -335,21 +316,6 @@
           <div class="modal-footer">
             <button class="act-btn act-secondary" type="button" data-close-modal>取消</button>
             <button id="btn-confirm-restart" class="act-btn act-primary" type="button">确认重开</button>
-          </div>
-        </div>
-
-        <div id="modal-puzzles" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="puzzles-title" hidden>
-          <div class="modal-header">
-            <h2 id="puzzles-title" class="modal-title">残局挑战</h2>
-            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
-              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              </svg>
-            </button>
-          </div>
-          <div class="modal-body">
-            <p class="modal-lead">进入残局会自动保留当前对局进度，随时可点击「返回原局」继续。</p>
-            <div id="puzzle-list" class="puzzle-list"></div>
           </div>
         </div>
 

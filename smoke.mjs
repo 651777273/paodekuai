@@ -122,79 +122,15 @@ async function run() {
     await page.keyboard.press('Escape');
     await page.locator('#modal-quiz').waitFor({ state: 'hidden', timeout: 5000 });
 
-    // 8. 进入残局一 -> 截图 -> 用提示和出牌完成挑战到结算 -> 返回原局并核对手牌完整保留
-    const handBeforePuzzle = await getHandSignature(page);
-    assert.deepEqual(handBeforePuzzle, initHand, '切换模式后原局手牌应保持不变');
-
-    await page.locator('#btn-puzzles').click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'visible', timeout: 5000 });
-    await page.waitForTimeout(250);
-    const puzzleCount = await page.locator('#puzzle-list .puzzle-item').count();
-    assert.ok(puzzleCount >= 3, `残局数量应至少为3，实际为 ${puzzleCount}`);
-
-    await page.locator('#puzzle-list .puzzle-item').first().click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#puzzle-banner').waitFor({ state: 'visible', timeout: 5000 });
-    await page.waitForTimeout(550);
-
-    const puzzleTitle = (await page.locator('#puzzle-title').textContent()) || '';
-    assert.ok(puzzleTitle.includes('残局一'), `未正确进入残局一，当前标题: ${puzzleTitle}`);
-    assert.equal(await page.locator('#player-hand .hand-card').count(), 3, '残局一玩家手牌应为3张');
-    await page.screenshot({ path: path.join(QA_DIR, '05-puzzle.png') });
-
-    const settlementModal = page.locator('#modal-settlement');
-    let settled = false;
-    const deadline = Date.now() + 25000;
-    while (Date.now() < deadline) {
-      if (await settlementModal.isVisible()) {
-        settled = true;
-        break;
-      }
-      const hintBtn = page.locator('#btn-hint');
-      const playBtn = page.locator('#btn-play');
-      if ((await hintBtn.isVisible()) && (await hintBtn.isEnabled())) {
-        const beforeCount = await page.locator('#player-hand .hand-card').count();
-        await hintBtn.click();
-        await page.waitForTimeout(250);
-        if (await playBtn.isEnabled()) {
-          await playBtn.click();
-          await page.waitForFunction(
-            prev => {
-              const modal = document.querySelector('#modal-settlement');
-              const open =
-                modal &&
-                !modal.hidden &&
-                getComputedStyle(modal).display !== 'none' &&
-                getComputedStyle(modal).visibility !== 'hidden';
-              const cnt = document.querySelectorAll('#player-hand .hand-card').length;
-              return open || cnt < prev;
-            },
-            beforeCount,
-            { timeout: 6000 }
-          );
-          await page.waitForTimeout(550);
-          continue;
-        }
-      }
-      await page.waitForTimeout(300);
-    }
-
-    assert.ok(settled, '残局一未能在预期时间内完成至结算弹窗');
-    await page.waitForTimeout(300);
-    assert.ok((await page.locator('#settlement-title').textContent()).trim().length > 0);
-    await page.locator('#settlement-footer [data-action="puzzle-exit"]').click();
-    await settlementModal.waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#puzzle-banner').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.waitForTimeout(450);
-
-    const handAfterPuzzle = await getHandSignature(page);
-    assert.deepEqual(handAfterPuzzle, handBeforePuzzle, '退出残局后原局手牌未完整保留');
+    // 8. 验证训练区已无残局入口，且切换模式后原局手牌保持不变
+    assert.equal(await page.locator('#btn-puzzles').count(), 0, '训练区不应存在 #btn-puzzles');
+    assert.deepEqual(await getHandSignature(page), initHand, '切换模式后原局手牌应保持不变');
 
     // 9. 切回普通模式（桌面 1440x900），实际对局提示出牌并等待 AI 回应与截图
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator('.mode-btn[data-mode="normal"]').click();
     await page.waitForTimeout(400);
-    assert.deepEqual(await getHandSignature(page), handBeforePuzzle, '切回普通模式手牌应保持不变');
+    assert.deepEqual(await getHandSignature(page), initHand, '切回普通模式手牌应保持不变');
 
     await page.locator('#btn-hint').click();
     await page.waitForTimeout(300);

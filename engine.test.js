@@ -10,8 +10,7 @@ import {
   moves,
   choose,
   coach,
-  settle,
-  puzzles
+  settle
 } from './engine.js';
 
 const fullDeckMap = new Map(deck().map(c => [c.id, c]));
@@ -279,7 +278,7 @@ describe('计分结算 settle()', () => {
   });
 });
 
-describe('AI 策略、教练与残局题验证', () => {
+describe('AI 策略与教练验证', () => {
   it('困难 AI 下家报单时首出避单或顶大，跟单时顶最大单', () => {
     const hLead = cards('3♠', '5♠', '5♥', 'K♠');
     const mLead = choose(hLead, null, 2, [1, 8]);
@@ -302,62 +301,6 @@ describe('AI 策略、教练与残局题验证', () => {
     const c2 = coach(cards('3♠', '4♥'), analyze(cards('2♠')), [5, 5]);
     assert.equal(c2.move, null);
     assert.ok(c2.reason.includes('不出'));
-  });
-
-  it('所有残局题牌面合法不重复，且玩家按教练/困难策略均可战胜困难AI', () => {
-    assert.ok(puzzles.length >= 3);
-    for (const p of puzzles) {
-      assert.ok(p.name && p.tip && p.hands.length === 3);
-      const seen = new Set();
-      for (const h of p.hands) {
-        assert.ok(h.length > 0);
-        for (const c of h) {
-          assert.ok(fullDeckMap.has(c.id), `${p.name} 含非法牌 ${c.id}`);
-          assert.ok(!seen.has(c.id), `${p.name} 含重复牌 ${c.id}`);
-          seen.add(c.id);
-        }
-      }
-
-      // 完整模拟残局：0号按 coach 出牌，1/2号为困难AI
-      const hands = p.hands.map(h => h.slice());
-      let turn = 0;
-      let prev = null;
-      let lastPlayer = -1;
-      let passes = 0;
-      let steps = 0;
-
-      while (steps++ < 100) {
-        const nextIdx = (turn + 1) % 3;
-        const prevIdx = (turn + 2) % 3;
-        const rem = [hands[nextIdx].length, hands[prevIdx].length];
-        const m = turn === 0
-          ? coach(hands[0], prev, rem).move
-          : choose(hands[turn], prev, 2, rem);
-
-        if (m) {
-          assert.ok(beats(m, prev), `${p.name} 出牌不合法`);
-          const drop = new Set(m.cards.map(c => c.id));
-          hands[turn] = hands[turn].filter(c => !drop.has(c.id));
-          prev = m;
-          lastPlayer = turn;
-          passes = 0;
-          if (hands[turn].length === 0) break;
-        } else {
-          assert.ok(prev !== null, `${p.name} 先手不能过牌`);
-          passes++;
-          if (passes === 2) {
-            prev = null;
-            passes = 0;
-          }
-        }
-        turn = (turn + 1) % 3;
-        if (passes === 0 && prev && turn === lastPlayer) {
-          prev = null;
-        }
-      }
-
-      assert.equal(hands[0].length, 0, `${p.name} 玩家未能获胜`);
-    }
   });
 });
 

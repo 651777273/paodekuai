@@ -17,7 +17,6 @@ import {
   coach,
   settle,
   settleBomb,
-  puzzles,
 } from './engine.js';
 import { mountTable, avatar, cardFace, cardBack } from './art.js';
 
@@ -579,13 +578,6 @@ const dom = {
   cardCounter: document.getElementById('card-counter'),
   btnCoachToggle: document.getElementById('btn-coach-toggle'),
   btnQuiz: document.getElementById('btn-quiz'),
-  btnPuzzles: document.getElementById('btn-puzzles'),
-  puzzleBanner: document.getElementById('puzzle-banner'),
-  puzzleTitle: document.getElementById('puzzle-title'),
-  puzzleTip: document.getElementById('puzzle-tip'),
-  btnPuzzleRetry: document.getElementById('btn-puzzle-retry'),
-  btnPuzzleSwitch: document.getElementById('btn-puzzle-switch'),
-  btnPuzzleExit: document.getElementById('btn-puzzle-exit'),
   seats: [0, 1, 2].map((i) => document.getElementById(`seat-${i}`)),
   avatars: [0, 1, 2].map((i) => document.getElementById(`avatar-${i}`)),
   scores: [0, 1, 2].map((i) => document.getElementById(`score-${i}`)),
@@ -618,8 +610,6 @@ const dom = {
   modalConfirm: document.getElementById('modal-confirm'),
   confirmMessage: document.getElementById('confirm-message'),
   btnConfirmRestart: document.getElementById('btn-confirm-restart'),
-  modalPuzzles: document.getElementById('modal-puzzles'),
-  puzzleList: document.getElementById('puzzle-list'),
   modalQuiz: document.getElementById('modal-quiz'),
   quizStats: document.getElementById('quiz-stats'),
   quizQuestion: document.getElementById('quiz-question'),
@@ -639,7 +629,6 @@ const state = {
   seenCards: [],
   playHistory: [],
   turn: 0,
-  starter: 0,
   lastMove: null,
   trickOwner: null,
   passCount: 0,
@@ -651,8 +640,6 @@ const state = {
   hintCandidates: [],
   hintIndex: -1,
   currentCoach: null,
-  activePuzzleIndex: null,
-  savedMatch: null,
   statusText: '',
   activeModal: null,
   timerToken: 0,
@@ -689,14 +676,6 @@ function cloneMove(move) {
     high: move.high,
     cards: cloneCards(move.cards),
   };
-}
-
-function cloneTrickSlots(slots) {
-  return slots.map((slot) => {
-    if (!slot) return null;
-    if (slot.kind === 'pass') return { kind: 'pass', stamp: slot.stamp };
-    return { kind: 'play', move: cloneMove(slot.move), stamp: slot.stamp };
-  });
 }
 
 function schedule(fn, delay) {
@@ -763,11 +742,6 @@ function cancelPendingTimers() {
   if (state._timerMeta) state._timerMeta.clear();
   if (state._pausedTimers) state._pausedTimers.length = 0;
   if (!state.activeModal) state._timersPaused = false;
-  state._returnModal = null;
-  if (state._justRestoredSettlement && state.activeModal === 'settlement') {
-    state._justRestoredSettlement = false;
-    closeModal(true);
-  }
 }
 
 function showToast(text, duration = 2200) {
@@ -802,68 +776,6 @@ function isBombMove(move) {
   return Boolean(move && typeof move.type === 'string' && move.type.includes('炸'));
 }
 
-function snapshotMatch() {
-  return {
-    round: state.round,
-    scores: [...state.scores],
-    hands: state.hands.map(cloneCards),
-    seenCards: cloneCards(state.seenCards),
-    playHistory: (state.playHistory || []).map((entry) => ({
-      seat: entry.seat,
-      action: entry.action,
-      move: entry.move ? cloneMove(entry.move) : null,
-    })),
-    turn: state.turn,
-    starter: state.starter,
-    lastMove: cloneMove(state.lastMove),
-    trickOwner: state.trickOwner,
-    passCount: state.passCount,
-    trickSlots: cloneTrickSlots(state.trickSlots),
-    resolvingTrick: state.resolvingTrick,
-    roundEnded: state.roundEnded,
-    matchOver: state.matchOver,
-    selectedIds: Array.from(state.selectedIds),
-    statusText: state.statusText,
-  };
-}
-
-function restoreMatch(snap) {
-  cancelPendingTimers();
-  state.activePuzzleIndex = null;
-  state.round = snap.round;
-  state.scores = [...snap.scores];
-  state.hands = snap.hands.map((h) => sortCards(cloneCards(h)));
-  state.seenCards = cloneCards(snap.seenCards);
-  state.playHistory = (snap.playHistory || []).map((entry) => ({
-    seat: entry.seat,
-    action: entry.action,
-    move: entry.move ? cloneMove(entry.move) : null,
-  }));
-  state.turn = snap.turn;
-  state.starter = snap.starter;
-  state.lastMove = cloneMove(snap.lastMove);
-  state.trickOwner = snap.trickOwner;
-  state.passCount = snap.passCount;
-  state.trickSlots = cloneTrickSlots(snap.trickSlots);
-  state.resolvingTrick = false;
-  state.roundEnded = snap.roundEnded;
-  state.matchOver = snap.matchOver;
-  state.selectedIds = new Set(snap.selectedIds);
-  state.statusText = snap.statusText;
-  state.savedMatch = null;
-  resetHints();
-
-  if (snap.resolvingTrick && snap.trickOwner !== null && !snap.roundEnded) {
-    finishTrickReset(snap.trickOwner);
-    return;
-  }
-
-  renderAll({ forceHands: true });
-  if (!state.roundEnded && state.turn !== 0) {
-    queueAiTurn();
-  }
-}
-
 function resetHints() {
   state.hintCandidates = [];
   state.hintIndex = -1;
@@ -888,8 +800,6 @@ function computeOutsideCounts() {
 function startMatch() {
   cancelPendingTimers();
   closeModal();
-  state.activePuzzleIndex = null;
-  state.savedMatch = null;
   state.round = 1;
   state.scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
   state.matchOver = false;
@@ -904,7 +814,6 @@ function startRound(starterSeat) {
   state.hands = dealt.map((h) => sortCards(cloneCards(h)));
   state.seenCards = [];
   state.playHistory = [];
-  state.starter = starterSeat;
   state.turn = starterSeat;
   state.lastMove = null;
   state.trickOwner = null;
@@ -962,53 +871,6 @@ function startRound(starterSeat) {
 
   if (state.turn !== 0) {
     queueAiTurn();
-  }
-}
-
-function startPuzzle(index) {
-  const puzzle = puzzles[index];
-  if (!puzzle) return;
-  cancelPendingTimers();
-  closeModal();
-
-  if (state.activePuzzleIndex === null) {
-    state.savedMatch = snapshotMatch();
-  }
-
-  state.activePuzzleIndex = index;
-  const puzzleHands = puzzle.hands.map((h) => sortCards(cloneCards(h)));
-  const presentIds = new Set();
-  for (const hand of puzzleHands) {
-    for (const c of hand) presentIds.add(c.id);
-  }
-  const prePlayed = FULL_DECK.filter((c) => !presentIds.has(c.id));
-
-  state.hands = puzzleHands;
-  state.seenCards = cloneCards(prePlayed);
-  state.playHistory = [];
-  state.starter = 0;
-  state.turn = 0;
-  state.lastMove = null;
-  state.trickOwner = null;
-  state.passCount = 0;
-  state.trickSlots = [null, null, null];
-  state.resolvingTrick = false;
-  state.roundEnded = false;
-  state.selectedIds.clear();
-  resetHints();
-  state.statusText = `残局「${puzzle.name}」：你先手出牌，找到必胜路线`;
-
-  renderAll({ forceHands: true });
-}
-
-function exitPuzzleToMatch() {
-  if (state.activePuzzleIndex === null) return;
-  closeModal();
-  if (state.savedMatch) {
-    restoreMatch(state.savedMatch);
-    showToast('已返回原对局');
-  } else {
-    startMatch();
   }
 }
 
@@ -1159,7 +1021,6 @@ function executePass(seat) {
 function finishTrickReset(nextLeader) {
   let bombResult = null;
   if (
-    state.activePuzzleIndex === null &&
     !state.roundEnded &&
     !state.matchOver &&
     state.passCount === 2 &&
@@ -1360,11 +1221,6 @@ function clearSelection() {
 }
 
 function handleRoundWin(winner) {
-  if (state.activePuzzleIndex !== null) {
-    openPuzzleSettlement(winner);
-    return;
-  }
-
   if (state.lastMove && isBombMove(state.lastMove) && state.trickOwner === winner) {
     const finalBombResult = settleBomb(state.scores, winner);
     state.scores = [...finalBombResult.scores];
@@ -1414,60 +1270,6 @@ function handleBombMatchOver(bombResult) {
 
   renderSeatHeaders();
   openMatchSettlement(null, counts, result);
-}
-
-function openPuzzleSettlement(winner) {
-  const puzzle = puzzles[state.activePuzzleIndex];
-  const won = winner === 0;
-  if (won) sfx.win();
-  else sfx.lose();
-
-  dom.settlementTag.textContent = `残局挑战 · ${puzzle.name}`;
-  dom.settlementTitle.textContent = won ? '破局成功' : '惜败一招';
-
-  const hasNext = state.activePuzzleIndex + 1 < puzzles.length;
-  const tipHtml = won
-    ? `<p class="settlement-note">出牌节奏精准，已成功拿下本关残局。</p>`
-    : `<p class="settlement-note">提示：${escapeHtml(puzzle.tip)}</p>`;
-
-  const remainRows = [0, 1, 2]
-    .map((seat) => {
-      const rem = state.hands[seat];
-      const mini = rem.length
-        ? rem.map((c) => `<span class="mini-card">${cardFace(c)}</span>`).join('')
-        : '<span class="cleared-pill">已出完</span>';
-      return `
-        <div class="settle-row ${seat === winner ? 'is-winner' : ''}">
-          <div class="settle-player">
-            <span class="settle-avatar">${avatar(seat)}</span>
-            <div>
-              <strong>${PLAYERS[seat].name}</strong>
-              <span class="settle-sub">${rem.length === 0 ? '胜出' : `余 ${rem.length} 张`}</span>
-            </div>
-          </div>
-          <div class="settle-cards">${mini}</div>
-        </div>
-      `;
-    })
-    .join('');
-
-  dom.settlementBody.innerHTML = `${tipHtml}<div class="settle-list">${remainRows}</div>`;
-  dom.settlementFooter.innerHTML = `
-    <button class="act-btn act-secondary" type="button" data-action="puzzle-exit">返回原局</button>
-    <button class="act-btn act-secondary" type="button" data-action="puzzle-retry">重试本关</button>
-    ${
-      hasNext
-        ? `<button class="act-btn act-primary" type="button" data-action="puzzle-next">下一残局</button>`
-        : `<button class="act-btn act-primary" type="button" data-action="puzzle-list">更多残局</button>`
-    }
-  `;
-
-  dom.settlementFooter.querySelector('[data-action="puzzle-exit"]')?.addEventListener('click', exitPuzzleToMatch);
-  dom.settlementFooter.querySelector('[data-action="puzzle-retry"]')?.addEventListener('click', () => startPuzzle(state.activePuzzleIndex));
-  dom.settlementFooter.querySelector('[data-action="puzzle-next"]')?.addEventListener('click', () => startPuzzle(state.activePuzzleIndex + 1));
-  dom.settlementFooter.querySelector('[data-action="puzzle-list"]')?.addEventListener('click', openPuzzlesModal);
-
-  openModal('settlement');
 }
 
 function openMatchSettlement(winner, counts, result) {
@@ -1591,16 +1393,7 @@ function renderAll({ forceHands = false } = {}) {
   dom.app.dataset.mode = state.mode;
   dom.trainingBar.hidden = state.mode !== 'training';
 
-  if (state.activePuzzleIndex !== null) {
-    const p = puzzles[state.activePuzzleIndex];
-    dom.roundPill.textContent = `残局 ${state.activePuzzleIndex + 1}/${puzzles.length}`;
-    dom.puzzleBanner.hidden = false;
-    dom.puzzleTitle.textContent = p.name;
-    dom.puzzleTip.textContent = p.tip;
-  } else {
-    dom.roundPill.textContent = `第 ${state.round} 局`;
-    dom.puzzleBanner.hidden = true;
-  }
+  dom.roundPill.textContent = `第 ${state.round} 局`;
 
   renderSeatHeaders();
   renderOpponentHands(forceHands);
@@ -2205,7 +1998,7 @@ function renderCoachPanel() {
   if (state.roundEnded) {
     state.currentCoach = null;
     dom.coachMoveText.textContent = '本局已分胜负';
-    dom.coachReason.textContent = '复盘刚才的出牌节奏，准备下一局或挑战残局。';
+    dom.coachReason.textContent = '复盘刚才的出牌节奏，准备下一局。';
     dom.btnCoachApply.hidden = true;
     return;
   }
@@ -2232,43 +2025,6 @@ function renderCoachPanel() {
     dom.coachReason.textContent = res?.reason || '当前无合法牌型（含拆牌与炸弹）可压过桌面，只能选择不出。';
     dom.btnCoachApply.hidden = true;
   }
-}
-
-function openPuzzlesModal() {
-  const inPuzzle = Number.isInteger(state.activePuzzleIndex) && state.activePuzzleIndex >= 0;
-  if (!inPuzzle && state.roundEnded && state.activeModal !== 'settlement') {
-    if (typeof showToast === 'function') {
-      showToast('本局正在结算，请稍候');
-    }
-    return;
-  }
-
-  dom.puzzleList.innerHTML = puzzles
-    .map((p, idx) => {
-      const isCurrent = state.activePuzzleIndex === idx;
-      const myCount = p.hands[0].length;
-      const oppCounts = `${p.hands[1].length} / ${p.hands[2].length}`;
-      return `
-        <button type="button" class="puzzle-item${isCurrent ? ' is-current' : ''}" data-puzzle-index="${idx}">
-          <div class="puzzle-item-head">
-            <strong>${idx + 1}. ${escapeHtml(p.name)}</strong>
-            <span class="puzzle-meta">你 ${myCount} 张 · 对手 ${oppCounts} 张</span>
-          </div>
-          <p class="puzzle-item-tip">${escapeHtml(p.tip)}</p>
-        </button>
-      `;
-    })
-    .join('');
-
-  dom.puzzleList.querySelectorAll('.puzzle-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.puzzleIndex);
-      state._returnModal = null;
-      startPuzzle(idx);
-    });
-  });
-
-  openModal('puzzles');
 }
 
 function generateQuizQuestion() {
@@ -2406,11 +2162,7 @@ function openQuizModal() {
 }
 
 function openConfirmRestart() {
-  if (state.activePuzzleIndex !== null) {
-    dom.confirmMessage.textContent = '当前正在残局挑战中。确认重置整个正式对局（含已保存进度）并回到第 1 局 500 分吗？';
-  } else {
-    dom.confirmMessage.textContent = '确认重新开始整场对局吗？当前局数与所有玩家积分将重置为 500 分。';
-  }
+  dom.confirmMessage.textContent = '确认重新开始整场对局吗？当前局数与所有玩家积分将重置为 500 分。';
   openModal('confirm');
 }
 
@@ -2420,19 +2172,8 @@ function openModal(name) {
     rules: dom.modalRules,
     settlement: dom.modalSettlement,
     confirm: dom.modalConfirm,
-    puzzles: dom.modalPuzzles,
     quiz: dom.modalQuiz,
   };
-  if (name === 'puzzles') {
-    if (state.activeModal === 'settlement') {
-      state._returnModal = 'settlement';
-    } else if (state.activeModal !== 'puzzles') {
-      state._returnModal = null;
-    }
-  } else {
-    state._returnModal = null;
-  }
-  state._justRestoredSettlement = false;
   for (const [key, el] of Object.entries(modals)) {
     el.hidden = key !== name;
   }
@@ -2444,25 +2185,12 @@ function openModal(name) {
   pausePendingTimers();
 }
 
-function closeModal(force = false) {
-  if (force !== true && state.activeModal === 'puzzles' && state._returnModal === 'settlement') {
-    const returnTo = state._returnModal;
-    state._returnModal = null;
-    openModal(returnTo);
-    state._justRestoredSettlement = true;
-    queueMicrotask(() => {
-      state._justRestoredSettlement = false;
-    });
-    return;
-  }
-  state._returnModal = null;
-  state._justRestoredSettlement = false;
+function closeModal() {
   state.activeModal = null;
   dom.modalBackdrop.hidden = true;
   dom.modalRules.hidden = true;
   dom.modalSettlement.hidden = true;
   dom.modalConfirm.hidden = true;
-  dom.modalPuzzles.hidden = true;
   dom.modalQuiz.hidden = true;
   dom.app.classList.remove('is-quiz-hiding-counter');
   resumePendingTimers();
@@ -2583,13 +2311,6 @@ function bindEvents() {
 
   dom.btnQuiz.addEventListener('click', openQuizModal);
   dom.btnQuizNext.addEventListener('click', generateQuizQuestion);
-  dom.btnPuzzles.addEventListener('click', openPuzzlesModal);
-
-  dom.btnPuzzleRetry.addEventListener('click', () => {
-    if (state.activePuzzleIndex !== null) startPuzzle(state.activePuzzleIndex);
-  });
-  dom.btnPuzzleSwitch.addEventListener('click', openPuzzlesModal);
-  dom.btnPuzzleExit.addEventListener('click', exitPuzzleToMatch);
 
   dom.btnPlay.addEventListener('click', handleHumanPlay);
   dom.btnPass.addEventListener('click', handleHumanPass);

@@ -45,7 +45,6 @@ try {
   const btnHint = page.locator('#btn-hint');
   const btnPlay = page.locator('#btn-play');
   const btnPass = page.locator('#btn-pass');
-  const turnBanner = page.locator('#turn-banner');
   const modalSettlement = page.locator('#modal-settlement');
 
   const waitPlayEnabled = () =>
@@ -56,71 +55,13 @@ try {
 
   await handCards.last().waitFor({ state: 'visible', timeout: 15_000 });
 
-  // 1. 残局一验证：两家均不出后牌权回到最后出牌者
-  await page.locator('.mode-btn[data-mode="training"]').click();
-  await page.locator('#btn-puzzles').waitFor({ state: 'visible', timeout: 5_000 });
-  await page.locator('#btn-puzzles').click();
-  const firstPuzzle = page.locator('.puzzle-item').first();
-  await firstPuzzle.waitFor({ state: 'visible', timeout: 5_000 });
-  await firstPuzzle.click();
-
-  await page.waitForFunction(() => {
-    const cards = document.querySelectorAll('#player-hand .hand-card');
-    const hint = document.querySelector('#btn-hint');
-    return cards.length === 3 && Boolean(hint && !hint.disabled);
-  }, { timeout: 10_000 });
-
-  const puzzleStartCards = (await handCards.allTextContents()).map((t) => t.replace(/\s+/g, ''));
-  assert.equal(puzzleStartCards.filter((t) => t.includes('2')).length, 1, `残局一手牌应含 1 张 2: ${puzzleStartCards}`);
-  assert.equal(puzzleStartCards.filter((t) => t.includes('6')).length, 2, `残局一手牌应含 2 张 6: ${puzzleStartCards}`);
-  assert.equal(await btnPass.isDisabled(), true, '残局一领出时 #btn-pass 应禁用');
-
-  const puzzleInitBanner = (await turnBanner.textContent())?.trim() ?? '';
-  await btnHint.click();
-  await waitPlayEnabled();
-
-  const selectedTexts = await page
-    .locator('#player-hand .hand-card.selected, #player-hand .hand-card.is-selected, #player-hand .hand-card[aria-pressed="true"]')
-    .allTextContents();
-  if (selectedTexts.length > 0) {
-    assert.equal(selectedTexts.length, 1, `残局一提示应只选中单张 2，实际选中 ${selectedTexts.length} 张`);
-    assert.ok(selectedTexts[0].includes('2'), `残局一提示应选中 2，实际为 "${selectedTexts[0]}"`);
-  }
-
-  await btnPlay.click();
-
-  await page.waitForFunction(
-    (prevBanner) => {
-      const cards = document.querySelectorAll('#player-hand .hand-card');
-      const hint = document.querySelector('#btn-hint');
-      const banner = (document.querySelector('#turn-banner')?.textContent || '').trim();
-      return cards.length === 2 && Boolean(hint && !hint.disabled) && banner !== prevBanner;
-    },
-    puzzleInitBanner,
-    { timeout: 10_000 }
-  );
-
-  const puzzleRemainCards = (await handCards.allTextContents()).map((t) => t.replace(/\s+/g, ''));
-  assert.equal(puzzleRemainCards.filter((t) => t.includes('2')).length, 0, `残局一应已打出 2，剩牌: ${puzzleRemainCards}`);
-  assert.equal(puzzleRemainCards.filter((t) => t.includes('6')).length, 2, `残局一应剩两张 6，剩牌: ${puzzleRemainCards}`);
-  assert.equal(await btnPass.isDisabled(), true, '两家均不出回到牌权后 #btn-pass 应禁用');
-
-  const puzzleRegainBanner = (await turnBanner.textContent())?.trim() ?? '';
-  assert.ok(
-    puzzleRegainBanner.includes('牌权归你'),
-    `残局一牌权回归后状态应含“牌权归你”，实际为: "${puzzleRegainBanner}"`
-  );
-
-  await page.locator('#btn-puzzle-exit').click();
-  await page.locator('.mode-btn[data-mode="normal"]').click();
-
   await page.waitForFunction(() => {
     const cards = document.querySelectorAll('#player-hand .hand-card');
     const hint = document.querySelector('#btn-hint');
     return cards.length === 16 && Boolean(hint && !hint.disabled);
   }, { timeout: 15_000 });
 
-  // 2. 正式局验证：能管必管、禁用时按 p 不越权过牌、完整结算与下局先手
+  // 1. 正式局验证：能管必管、禁用时按 p 不越权过牌、完整结算与下局先手
   assert.equal(await btnPass.isDisabled(), true, '正式局开局领出时 #btn-pass 应禁用');
 
   const deadline = Date.now() + 60_000;
@@ -309,8 +250,7 @@ try {
     return window.__bannerLog || [];
   });
 
-  console.log('PASS: 跑得快残局牌权、强制管牌、计分与下局先手验收通过');
-  console.log(`残局一牌权回归提示: "${puzzleRegainBanner}"`);
+  console.log('PASS: 跑得快强制管牌、计分与下局先手验收通过');
   console.log(`正式局统计: 出牌 ${playTurns} 次 | 无牌不出 ${passTurns} 次 | 拦截键盘 p ${blockedPassChecks} 次`);
   console.log(`本局赢家: 座位${winner.seat} ${winner.name} (剩${winner.remain}张)`);
   console.log('实际结算:');

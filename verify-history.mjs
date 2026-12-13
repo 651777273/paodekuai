@@ -86,15 +86,26 @@ async function main() {
     await page.screenshot({ path: 'qa/mode-played.png' });
 
     await page.locator('.mode-btn[data-mode="training"]').click();
-    await page.locator('#btn-puzzles').click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#puzzle-list .puzzle-item').first().click();
-    await page.locator('#puzzle-banner').waitFor({ state: 'visible', timeout: 5000 });
-
-    await page.locator('#btn-puzzle-exit').click();
+    await page.locator('#round-history').waitFor({ state: 'hidden', timeout: 5000 });
     await page.locator('.mode-btn[data-mode="god"]').click();
     await page.locator('#round-history').waitFor({ state: 'visible', timeout: 5000 });
-    assert.equal(await page.locator('#round-history .rh-card').count(), 3, '从训练残局返回后历史应恢复');
+    assert.equal(await page.locator('#round-history .rh-card').count(), 3, '从训练切换回上帝模式后历史应保留');
+
+    await page.locator('#btn-hint').click();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#btn-play');
+      return Boolean(el && !el.disabled);
+    }, { timeout: 5000 });
+    await page.locator('#btn-play').click();
+    await page.locator('#modal-settlement').waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await page.locator('#round-history .rh-card').count(), 4, '结算时上帝模式牌谱应含4张出牌');
+    const reviewPlayers = (await page.locator('#settlement-history-review .hd-step-player').allTextContents()).map((s) => s.trim());
+    assert.deepEqual(reviewPlayers, ['我', '苏清澜', '陆沉舟', '我'], `结算牌谱出牌顺序不符: ${reviewPlayers.join(',')}`);
+    assert.equal(await page.locator('#settlement-history-review .hd-step-cards .rh-card').count(), 4, '结算牌谱应含4张出牌');
+
+    await page.locator('#settlement-footer button', { hasText: '开始下一局' }).click();
+    await page.locator('#modal-settlement').waitFor({ state: 'hidden', timeout: 5000 });
+    assert.equal(await page.locator('#round-history .rh-card').count(), 0, '开始下一局后牌谱应清空');
 
     assert.deepEqual(errors, [], `pageerror: ${errors.join(' | ')}`);
     console.log('verify-history.mjs PASS');

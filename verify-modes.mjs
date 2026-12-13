@@ -91,6 +91,38 @@ async function main() {
     // 切入训练模式，检查 #insight 与 4 个测验入口
     await page.locator('.mode-btn[data-mode="training"]').click();
     await page.locator('#insight').waitFor({ state: 'visible', timeout: 5000 });
+    const maskBtn = page.locator('#insight [data-insight-mask]');
+    await maskBtn.click();
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('#insight');
+      if (!bar || !bar.classList.contains('is-insight-masked')) return false;
+      const vals = [...bar.querySelectorAll('.insight-val')];
+      const hiddenVals = vals.every((el) => getComputedStyle(el).display === 'none');
+      const details = bar.querySelector('.insight-details');
+      const detailsHidden = !details || getComputedStyle(details).display === 'none';
+      const nums = [...document.querySelectorAll('.counter-strip .counter-num')];
+      const numsHidden = nums.length > 0 && nums.every((el) => getComputedStyle(el).visibility === 'hidden');
+      const titled = [...document.querySelectorAll('.counter-cell[title]')];
+      return hiddenVals && detailsHidden && numsHidden && titled.length === 0;
+    });
+    const maskTextOn = (await maskBtn.textContent())?.trim();
+    assert.strictEqual(maskTextOn, '看答案');
+
+    await maskBtn.click();
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('#insight');
+      if (!bar || bar.classList.contains('is-insight-masked')) return false;
+      const vals = [...bar.querySelectorAll('.insight-val')];
+      const shownVals = vals.every((el) => getComputedStyle(el).display !== 'none');
+      const details = bar.querySelector('.insight-details');
+      const detailsShown = Boolean(details && getComputedStyle(details).display !== 'none');
+      const nums = [...document.querySelectorAll('.counter-strip .counter-num')];
+      const numsShown = nums.length > 0 && nums.every((el) => getComputedStyle(el).visibility !== 'hidden');
+      const restored = [...document.querySelectorAll('.counter-cell[data-insight-title]')];
+      return shownVals && detailsShown && numsShown && restored.length === 0;
+    });
+    const maskTextOff = (await maskBtn.textContent())?.trim();
+    assert.strictEqual(maskTextOff, '遮答案');
     const insightBtns = page.locator('#insight button[data-insight-quiz]');
     assert.equal(await insightBtns.count(), 4, '#insight应包含4个测验按钮');
 
@@ -120,65 +152,35 @@ async function main() {
     assert.equal(await page.locator('#opp-hand-2.is-revealed .opp-card').count(), 16, 'god模式#opp-hand-2应明牌显示16张');
     await page.screenshot({ path: 'qa/mode-god.png' });
 
-    // 2. 切回训练并进入第4关残局（AA 5566）
-    await page.locator('.mode-btn[data-mode="training"]').click();
-    await page.locator('#training-bar').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#btn-puzzles').click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#puzzle-list .puzzle-item').nth(3).click();
-    await page.locator('#modal-puzzles').waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('#puzzle-banner').waitFor({ state: 'visible', timeout: 5000 });
-    await page.waitForTimeout(550);
-    assert.equal(await page.locator('#player-hand .hand-card').count(), 6, '第4关残局玩家应为6张牌');
-
-    // 3. 点击 A♠、A♥ 左上露出区域并出牌
-    const cardAS = page.locator('#player-hand .hand-card[data-card-id="A♠"]');
-    const cardAH = page.locator('#player-hand .hand-card[data-card-id="A♥"]');
-    await clickTopLeft(page, cardAS);
-    await page.waitForTimeout(260);
-    assert.ok(await cardAS.evaluate(el => el.classList.contains('is-selected')), 'A♠未选中');
-    await clickTopLeft(page, cardAH);
-    await page.waitForTimeout(260);
-    assert.ok(await cardAH.evaluate(el => el.classList.contains('is-selected')), 'A♥未选中');
-    assert.equal(await page.locator('#btn-play').isEnabled(), true, '选中AA后出牌按钮应可用');
-
+    // 2. 切回普通模式，等待轮到我后提示出牌
+    await page.locator('.mode-btn[data-mode="normal"]').click();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#btn-hint');
+      return Boolean(el && !el.disabled);
+    }, { timeout: 15000 });
+    await page.locator('#btn-hint').click();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#btn-play');
+      return Boolean(el && !el.disabled);
+    }, { timeout: 5000 });
     await page.locator('#btn-play').click();
-    await page.waitForFunction(
-      () => {
-        const hint = document.querySelector('#btn-hint');
-        const pass = document.querySelector('#btn-pass');
-        const c0 = document.querySelectorAll('#player-hand .hand-card').length;
-        return c0 === 4 && hint && !hint.disabled && pass && pass.disabled;
-      },
-      { timeout: 10000 }
-    );
-    assert.equal(await page.locator('#opp-hand-1 .opp-card').count(), 5, '右家应不出并保持5张');
-    assert.equal(await page.locator('#opp-hand-2 .opp-card').count(), 2, '左家应不出并保持2张');
+    await page.waitForTimeout(300);
 
-    // 切god检查历史含A♠与A♥，切回训练隐藏，再切回god仍可见
+    // 3. 切god检查历史含自己的牌，切回训练隐藏，再切回god仍可见
     await page.locator('.mode-btn[data-mode="god"]').click();
     await page.locator('#round-history').waitFor({ state: 'visible', timeout: 5000 });
-    const hist1 = (await page.locator('#round-history').innerText()).replace(/\s+/g, '');
-    assert.ok(hist1.includes('A♠') && hist1.includes('A♥'), `出牌历史应包含A♠和A♥，实际: ${hist1}`);
+    const myHistCards = page.locator('#round-history .rh-col[data-seat="0"] .rh-card');
+    const histCount1 = await myHistCards.count();
+    assert.ok(histCount1 > 0, `上帝模式出牌历史应包含自己的牌，实际数量: ${histCount1}`);
 
     await page.locator('.mode-btn[data-mode="training"]').click();
     await page.locator('#round-history').waitFor({ state: 'hidden', timeout: 5000 });
 
     await page.locator('.mode-btn[data-mode="god"]').click();
     await page.locator('#round-history').waitFor({ state: 'visible', timeout: 5000 });
-    const hist2 = (await page.locator('#round-history').innerText()).replace(/\s+/g, '');
-    assert.ok(hist2.includes('A♠') && hist2.includes('A♥'), `切回god后出牌历史仍应包含A♠和A♥，实际: ${hist2}`);
-
-    // 提示打完并验证结算回顾
-    await page.locator('#btn-hint').click();
-    await page.waitForTimeout(250);
-    await page.locator('#btn-play').click();
-    await page.locator('#modal-settlement').waitFor({ state: 'visible', timeout: 6000 });
-    await page.waitForTimeout(450);
-
-    const settlementText = (await page.locator('#modal-settlement #settlement-body').innerText()).replace(/\s+/g, '');
-    assert.ok(settlementText.includes('A'), `结算回顾应包含A，实际: ${settlementText}`);
-    await page.screenshot({ path: 'qa/mode-settlement.png' });
+    const histCount2 = await myHistCards.count();
+    assert.ok(histCount2 >= histCount1, `切回god后出牌历史仍应包含自己的牌，实际数量: ${histCount2}`);
+    await page.screenshot({ path: 'qa/mode-god-history.png' });
     await desktopCtx.close();
 
     // 4. 移动端 390x844 仅截图
@@ -191,6 +193,32 @@ async function main() {
 
     await mPage.locator('.mode-btn[data-mode="training"]').click();
     await mPage.locator('#insight').waitFor({ state: 'visible', timeout: 5000 });
+    const mobileLayoutCheck = await mPage.evaluate(() => {
+      const bar = document.querySelector('#insight');
+      const chipsWrap = bar?.querySelector('.insight-chips');
+      const chips = [...(bar?.querySelectorAll('.insight-chip') || [])];
+      if (!bar || !chipsWrap || chips.length < 4) return { ok: false, reason: 'missing chips' };
+      const barRect = bar.getBoundingClientRect();
+      const wrapRect = chipsWrap.getBoundingClientRect();
+      const noHorizontalOverflow =
+        chipsWrap.scrollWidth <= chipsWrap.clientWidth + 1 &&
+        bar.scrollWidth <= bar.clientWidth + 1 &&
+        wrapRect.right <= barRect.right + 1;
+      const allInsideBar = chips.every((chip) => {
+        const r = chip.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left >= barRect.left - 1 && r.right <= barRect.right + 1 && r.top >= barRect.top - 1 && r.bottom <= barRect.bottom + 1;
+      });
+      return { ok: noHorizontalOverflow && allInsideBar, chipCount: chips.length };
+    });
+    assert.strictEqual(mobileLayoutCheck.ok, true, JSON.stringify(mobileLayoutCheck));
+    assert.strictEqual(mobileLayoutCheck.chipCount, 4);
+    await mPage.locator('#insight .insight-chip').nth(3).click();
+    await mPage.locator('#modal-quiz').waitFor({ state: 'visible' });
+    assert(await mPage.locator('#insight').isHidden(), '#insight should be hidden');
+    await mPage.locator('#modal-quiz .quiz-opt-btn').first().click();
+    await mPage.locator('#quiz-feedback').waitFor({ state: 'visible' });
+    await mPage.keyboard.press('Escape');
+    await mPage.locator('#modal-quiz').waitFor({ state: 'hidden' });
     await mPage.waitForTimeout(200);
     await mPage.screenshot({ path: 'qa/mode-train-mobile.png' });
 

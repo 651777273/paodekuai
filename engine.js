@@ -1,10 +1,6 @@
 const SUITS = ['♠', '♥', '♣', '♦'];
 const SUIT_WEIGHT = { '♠': 4, '♥': 3, '♣': 2, '♦': 1 };
 const RANK_TEXT = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A', 15: '2' };
-const TEXT_RANK = {
-  '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '10': 10,
-  J: 11, Q: 12, K: 13, A: 14, '2': 15
-};
 
 export function rank(r) {
   return RANK_TEXT[r] || String(r);
@@ -862,71 +858,3 @@ export function settle(scores, counts, winner) {
 export function settleBomb(scores, winner) {
   return transferScores(scores, winner, () => BOMB_SCORE_PER_OPPONENT);
 }
-
-function makeHand(codes) {
-  return sortCards(
-    codes.map(code => {
-      const s = code.slice(-1);
-      const rText = code.slice(0, -1);
-      const r = TEXT_RANK[rText];
-      return { id: `${rank(r)}${s}`, r, s };
-    })
-  );
-}
-
-export const puzzles = [
-  {
-    name: '残局一：报单先控',
-    tip: '下家仅剩1张A、上家握有对K。先打2锁死牌权再走对6，切忌先走对6或拆单。',
-    hands: [
-      makeHand(['2♠', '6♠', '6♥']),
-      makeHand(['A♣']),
-      makeHand(['K♠', 'K♥'])
-    ]
-  },
-  {
-    name: '残局二：三带二保王',
-    tip: '下家暗藏AAA，上家手握Q与连对。用三带二带走4、5并保住2（或先打2再出三带二），切忌裸出三K。',
-    hands: [
-      makeHand(['2♠', 'K♠', 'K♥', 'K♣', '5♦', '4♣']),
-      makeHand(['A♠', 'A♥', 'A♣']),
-      makeHand(['Q♠', '10♠', '10♥', '9♠', '9♥'])
-    ]
-  },
-  {
-    name: '残局三：留炸后发',
-    tip: '手握7777炸弹、8-Q顺子与对4。切忌先炸丢掉后手，先出顺子或对子试探，对手接牌再反炸收尾。',
-    hands: [
-      makeHand(['Q♠', 'J♥', '10♣', '9♦', '8♠', '7♠', '7♥', '7♣', '7♦', '4♠', '4♥']),
-      makeHand(['A♠', 'K♠', 'Q♥', 'J♣', '10♦', '9♠']),
-      makeHand(['A♥', 'A♣', '3♦'])
-    ]
-  },
-  {
-    name: '残局四：大对控场',
-    tip: '下家握有2与7788连对，上家只有对K。必须先出最大对AA抢占绝对牌权，再用5566连对一击制胜。',
-    hands: [
-      makeHand(['A♠', 'A♥', '6♠', '6♥', '5♠', '5♥']),
-      makeHand(['2♠', '8♠', '8♥', '7♠', '7♥']),
-      makeHand(['K♠', 'K♥'])
-    ]
-  },
-  {
-    name: '残局五：十张飞机',
-    tip: '十张飞机=2组连续三张（333444）+任意4张副牌（可混带对6与散牌8、9，不得与3、4同点）。全选十张一手清空！',
-    hands: [
-      makeHand(['3♠', '3♥', '3♣', '4♠', '4♥', '4♣', '6♠', '6♥', '8♠', '9♦']),
-      makeHand(['2♠', 'A♠', 'K♠']),
-      makeHand(['Q♠', 'J♠', '10♠'])
-    ]
-  },
-  {
-    name: '残局六：十五张飞机',
-    tip: '十五张飞机=3组连续三张（333444555）+任意6张副牌（可混带对7、对9与散牌J、Q，不得与3、4、5同点）。全选十五张一手清空！',
-    hands: [
-      makeHand(['3♠', '3♥', '3♣', '4♠', '4♥', '4♣', '5♠', '5♥', '5♣', '7♠', '7♥', '9♠', '9♥', 'J♠', 'Q♦']),
-      makeHand(['2♠', 'A♠', 'K♠']),
-      makeHand(['A♥', 'K♥', '10♠'])
-    ]
-  }
-];

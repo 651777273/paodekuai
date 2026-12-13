@@ -889,9 +889,48 @@ export function renderInsightBar(container, analysis, onTriggerQuiz) {
 
   let st = containerStates.get(container);
   if (!st) {
-    st = { onTriggerQuiz: null };
+    st = { onTriggerQuiz: null, masked: false };
     containerStates.set(container, st);
+    const syncCounterTitles = (isMasked) => {
+      const root = container.parentElement || document;
+      const cells = root.querySelectorAll('.counter-cell');
+      cells.forEach((cell) => {
+        if (isMasked) {
+          if (cell.hasAttribute('title')) {
+            cell.setAttribute('data-insight-title', cell.getAttribute('title') || '');
+            cell.removeAttribute('title');
+          }
+        } else if (cell.hasAttribute('data-insight-title')) {
+          cell.setAttribute('title', cell.getAttribute('data-insight-title') || '');
+          cell.removeAttribute('data-insight-title');
+        }
+      });
+    };
+    const applyMaskState = (currentState) => {
+      const isMasked = Boolean(currentState && currentState.masked);
+      container.classList.toggle('is-insight-masked', isMasked);
+      const maskBtn = container.querySelector('[data-insight-mask]');
+      if (maskBtn) {
+        maskBtn.textContent = isMasked ? '看答案' : '遮答案';
+        maskBtn.setAttribute('aria-pressed', isMasked ? 'true' : 'false');
+      }
+      if (isMasked) {
+        const detailsEl = container.querySelector('.insight-details');
+        if (detailsEl) detailsEl.open = false;
+      }
+      syncCounterTitles(isMasked);
+    };
+    st.syncMask = () => applyMaskState(containerStates.get(container) || st);
     container.addEventListener('click', (event) => {
+      const maskBtn = event.target.closest('[data-insight-mask]');
+      if (maskBtn) {
+        const current = containerStates.get(container);
+        if (current) {
+          current.masked = !current.masked;
+          applyMaskState(current);
+        }
+        return;
+      }
       const closeBtn = event.target.closest('[data-insight-close]');
       if (closeBtn) {
         const detailsEl = container.querySelector('.insight-details');
@@ -961,6 +1000,7 @@ export function renderInsightBar(container, analysis, onTriggerQuiz) {
         <span class="insight-cue">测</span>
       </button>
     </div>
+    <button type="button" class="insight-mask-btn" data-insight-mask aria-pressed="false">遮答案</button>
     <details class="insight-details">
       <summary class="insight-summary-btn" aria-label="展开详细依据与外炸风险">依据</summary>
       <div class="insight-popover" role="region" aria-label="局势详细依据">
@@ -984,4 +1024,5 @@ export function renderInsightBar(container, analysis, onTriggerQuiz) {
       </div>
     </details>
   `;
+  if (st && typeof st.syncMask === 'function') st.syncMask();
 }
