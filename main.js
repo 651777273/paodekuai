@@ -19,6 +19,7 @@ import {
   coach,
   settle,
   settleBomb,
+  shouldAutoPass,
 } from './engine.js';
 import { mountTable, avatar, cardFace, cardBack } from './art.js';
 import {
@@ -43,6 +44,7 @@ const PLAYERS = DEFAULT_PLAYERS.map((p) => ({ ...p }));
 const RANKS_DESC = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3];
 const INITIAL_SCORE = 500;
 const AI_DELAY_MS = 760;
+const AUTO_PASS_DELAY_MS = 550;
 const TRICK_RESET_DELAY_MS = 1050;
 const SETTLE_DELAY_MS = 780;
 
@@ -231,6 +233,8 @@ const state = {
   activeModal: null,
   timerToken: 0,
   pendingTimers: new Set(),
+  autoPassTimer: null,
+  autoPassKey: '',
   toastTimer: null,
   stampCounter: 0,
   lastPlayerHandSignature: '',
@@ -324,7 +328,72 @@ function resumePendingTimers() {
   }
 }
 
+function clearAutoPass(resetKey = true) {
+  if (state.autoPassTimer !== null) {
+    window.clearTimeout(state.autoPassTimer);
+    state.autoPassTimer = null;
+  }
+  if (resetKey) {
+    state.autoPassKey = '';
+  }
+}
+
+function getAutoPassTurnKey(hand, lastMove) {
+  const lastIds = (lastMove?.cards || []).map((c) => c.id).join(',');
+  const handIds = (hand || []).map((c) => c.id).join(',');
+  return `${state.networkMode ? 'mp' : 'sp'}:${state.round}:${state.turn}:${state.trickOwner}:${state.passCount}:${lastMove?.type || ''}:${lastIds}:${handIds}`;
+}
+
+function maybeScheduleAutoPass() {
+  const myTurn =
+    !state.spectatorMode &&
+    state.turn === 0 &&
+    !state.resolvingTrick &&
+    !state.roundEnded &&
+    !state.matchOver &&
+    !state.dealing;
+  const hand = state.hands[0] || [];
+  if (!myTurn || !state.lastMove || !shouldAutoPass(hand, state.lastMove)) {
+    clearAutoPass(true);
+    return false;
+  }
+
+  const key = getAutoPassTurnKey(hand, state.lastMove);
+  if (state.autoPassKey === key) {
+    return true;
+  }
+
+  clearAutoPass(false);
+  state.autoPassKey = key;
+
+  const triggerPass = () => {
+    state.autoPassTimer = null;
+    if (state.autoPassKey !== key) return;
+    if (
+      state.spectatorMode ||
+      state.dealing ||
+      state.resolvingTrick ||
+      state.roundEnded ||
+      state.matchOver ||
+      state.turn !== 0 ||
+      !state.lastMove
+    ) {
+      return;
+    }
+    if (!shouldAutoPass(state.hands[0] || [], state.lastMove)) return;
+    handleHumanPass();
+  };
+
+  if (!state.networkMode) {
+    schedule(triggerPass, AUTO_PASS_DELAY_MS);
+  } else {
+    state.autoPassTimer = window.setTimeout(triggerPass, AUTO_PASS_DELAY_MS);
+  }
+  return true;
+}
+
 function cancelPendingTimers() {
+  clearAutoPass(true);
   state.timerToken += 1;
   for (const id of state.pendingTimers) {
     window.clearTimeout(id);
@@ -902,9 +971,11 @@ function handleHumanPass() {
     return;
   }
   if (state.networkMode) {
+    clearAutoPass(false);
     mpClient.pass();
     return;
   }
+  clearAutoPass(true);
   executePass(0);
 }
 
@@ -1049,6 +1120,32 @@ function scheduleSettlementAutoClose(buttonEl, baseLabel, onTrigger, delayMs = 2
   if (buttonEl) {
     buttonEl.textContent = `${baseLabel} (${remainingSec}s)`;
   }
+
+  let cancelBtn = dom.settlementFooter.querySelector('[data-action="cancel-auto-close"]');
+  if (!cancelBtn) {
+    cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'act-btn settlement-cancel-auto-btn';
+    cancelBtn.dataset.action = 'cancel-auto-close';
+    if (buttonEl && buttonEl.parentElement === dom.settlementFooter) {
+      dom.settlementFooter.insertBefore(cancelBtn, buttonEl);
+    } else {
+      dom.settlementFooter.appendChild(cancelBtn);
+    }
+  }
+  cancelBtn.disabled = false;
+  cancelBtn.hidden = false;
+  cancelBtn.textContent = '取消自动关闭';
+  cancelBtn.onclick = () => {
+    clearSettlementAutoClose();
+    if (buttonEl) {
+      buttonEl.textContent = baseLabel;
+    }
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = '已取消自动关闭';
+    showToast('已取消 2 秒自动关闭，请手动点击继续', 2000);
+  };
+
   settlementCountdownTimer = setInterval(() => {
     remainingSec -= 1;
     if (buttonEl && remainingSec > 0) {
@@ -1828,6 +1925,7 @@ function syncHandSelectionClasses() {
 
 function updateActionControls() {
   if (state.networkMode && state.spectatorMode) {
+    clearAutoPass(true);
     if (dom.actionCluster) dom.actionCluster.hidden = true;
     if (dom.spectatorBar) dom.spectatorBar.hidden = false;
     if (dom.spectatorTip) dom.spectatorTip.hidden = false;
@@ -1847,9 +1945,11 @@ function updateActionControls() {
 
   const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
   const evalRes = evaluateHumanSelection();
-  const followMoves = myTurn && state.lastMove ? moves(state.hands[0] || [], state.lastMove) : [];
+  const hand = state.hands[0] || [];
+  const followMoves = myTurn && state.lastMove ? moves(hand, state.lastMove) : [];
   const mustBeat = followMoves.length > 0;
   const onlyBomb = mustBeat && followMoves.every(isBombMove);
+  const autoPassing = maybeScheduleAutoPass();
 
   dom.btnPlay.disabled = !evalRes.canPlay;
   dom.btnPass.disabled = !myTurn || !state.lastMove || mustBeat;
@@ -1870,6 +1970,11 @@ function updateActionControls() {
       dom.selectionHint.textContent = `仅剩炸弹可压过 ${formatMoveLabel(state.lastMove)}，必须出炸弹`;
     } else if (mustBeat) {
       dom.selectionHint.textContent = `必须压过 ${formatMoveLabel(state.lastMove)}（能管必管，不可不出）`;
+    } else if (autoPassing) {
+      dom.selectionHint.textContent =
+        hand.length === 1
+          ? `仅剩 1 张且要不起 ${formatMoveLabel(state.lastMove)}，自动不出…`
+          : `手牌少于当前牌型（${state.lastMove.type}），自动不出…`;
     } else {
       dom.selectionHint.textContent = `无牌可压过 ${formatMoveLabel(state.lastMove)}，请点击「不出」或按 P`;
     }

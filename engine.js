@@ -1552,3 +1552,17 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
     reason: `用${fmtMove(move)}稳健压制，拆牌代价最小且保留关键大牌控制节奏。`
   };
 }
+
+/**
+ * 判断轮到玩家跟牌时是否应自动「不出」过牌：
+ * 1) 手牌张数少于当前桌面牌型张数，且无炸弹等任何合法可管牌型；
+ * 2) 仅剩 1 张手牌，且要不起当前桌面牌型。
+ */
+export function shouldAutoPass(hand, lastMove) {
+  if (!Array.isArray(hand) || hand.length === 0) return false;
+  if (!lastMove || !Array.isArray(lastMove.cards) || lastMove.cards.length === 0) return false;
+  const fewerThanCurrent = hand.length < lastMove.cards.length;
+  const singleCardLeft = hand.length === 1;
+  if (!fewerThanCurrent && !singleCardLeft) return false;
+  return moves(hand, lastMove).length === 0;
+}

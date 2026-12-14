@@ -12,7 +12,8 @@ import {
   moves,
   choose,
   coach,
-  settle
+  settle,
+  shouldAutoPass
 } from './engine.js';
 
 const fullDeckMap = new Map(deck().map(c => [c.id, c]));
@@ -494,5 +495,39 @@ describe('作弊 AI（level 3）合规最优点数博弈策略', () => {
       assert.ok(steps < 300);
     }
     assert.ok(Date.now() - t0 < 15000, '200 局模拟耗时过长');
+  });
+});
+
+describe('自动过牌判断 shouldAutoPass()', () => {
+  it('手牌少于当前牌型且无炸弹可压时返回 true', () => {
+    const prevStraight = analyze(cards('3♠', '4♥', '5♣', '6♦', '7♠'));
+    const hand4NoBomb = sortCards(cards('A♠', 'K♥', '9♣', '4♦'));
+    assert.equal(shouldAutoPass(hand4NoBomb, prevStraight), true);
+
+    const prevPair = analyze(cards('10♠', '10♥'));
+    const hand1 = cards('2♠');
+    assert.equal(shouldAutoPass(hand1, prevPair), true);
+  });
+
+  it('手牌少于当前牌型但手握炸弹可压时返回 false（能管必管）', () => {
+    const prevStraight = analyze(cards('3♠', '4♥', '5♣', '6♦', '7♠'));
+    const handBomb = sortCards(cards('8♠', '8♥', '8♣', '8♦'));
+    assert.equal(shouldAutoPass(handBomb, prevStraight), false);
+  });
+
+  it('仅剩 1 张手牌时，要不起返回 true，能管上返回 false', () => {
+    const prevSingleAce = analyze(cards('A♠'));
+    assert.equal(shouldAutoPass(cards('K♥'), prevSingleAce), true);
+    assert.equal(shouldAutoPass(cards('2♠'), prevSingleAce), false);
+
+    const prevSingle2 = analyze(cards('2♠'));
+    assert.equal(shouldAutoPass(cards('A♥'), prevSingle2), true);
+  });
+
+  it('领出阶段或手牌数 >= 当前牌型且大于 1 张时不自动过牌', () => {
+    assert.equal(shouldAutoPass(cards('3♠'), null), false);
+    const prevPair = analyze(cards('K♠', 'K♥'));
+    const hand3NoPair = sortCards(cards('A♠', '9♥', '4♣'));
+    assert.equal(shouldAutoPass(hand3NoPair, prevPair), false);
   });
 });
