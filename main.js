@@ -103,7 +103,6 @@ const dom = {
   btnExit: document.getElementById('btn-exit'),
   trainingBar: document.getElementById('training-bar'),
   cardCounter: document.getElementById('card-counter'),
-  btnCoachToggle: document.getElementById('btn-coach-toggle'),
   btnQuiz: document.getElementById('btn-quiz'),
   seats: [0, 1, 2].map((i) => document.getElementById(`seat-${i}`)),
   names: [0, 1, 2].map((i) => document.getElementById(`name-${i}`)),
@@ -117,10 +116,6 @@ const dom = {
   },
   playSlots: [0, 1, 2].map((i) => document.getElementById(`play-slot-${i}`)),
   turnBanner: document.getElementById('turn-banner'),
-  coachPanel: document.getElementById('coach-panel'),
-  coachMoveText: document.getElementById('coach-move-text'),
-  coachReason: document.getElementById('coach-reason'),
-  btnCoachApply: document.getElementById('btn-coach-apply'),
   selectionHint: document.getElementById('selection-hint'),
   btnPass: document.getElementById('btn-pass'),
   btnClear: document.getElementById('btn-clear'),
@@ -209,7 +204,6 @@ const state = {
   botDifficulties: [1, 2, 3],
   mode: 'normal',
   difficulty: 1,
-  coachOpen: true,
   round: 1,
   scores: [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE],
   bombDelta: [0, 0, 0],
@@ -228,7 +222,6 @@ const state = {
   selectedIds: new Set(),
   hintCandidates: [],
   hintIndex: -1,
-  currentCoach: null,
   statusText: '',
   activeModal: null,
   timerToken: 0,
@@ -1006,7 +999,17 @@ function buildHintCandidates() {
   if (coachRes?.move) {
     pushUnique(coachRes.move, false);
   }
-  for (const mv of all) {
+  const rankCounts = new Map();
+  for (const c of hand) {
+    rankCounts.set(c.r, (rankCounts.get(c.r) || 0) + 1);
+  }
+  const breaksBomb = (mv) =>
+    mv.type !== '炸弹' && mv.cards.some((c) => c.r >= 3 && c.r <= 13 && (rankCounts.get(c.r) || 0) === 4);
+  const orderedAll = [
+    ...all.filter((mv) => !breaksBomb(mv)),
+    ...all.filter((mv) => breaksBomb(mv)),
+  ];
+  for (const mv of orderedAll) {
     pushUnique(mv, true);
     if (list.length >= 16) break;
   }
@@ -1988,13 +1991,11 @@ function updateActionControls() {
 function renderTrainingTools() {
   const insightEl = document.getElementById('insight');
   if (state.mode !== 'training') {
-    dom.coachPanel.hidden = true;
     if (insightEl) insightEl.hidden = true;
     return;
   }
 
   renderCardCounter();
-  renderCoachPanel();
   if (insightEl) {
     insightEl.hidden = false;
     const { outsideMap } = computeOutsideCounts();
@@ -2031,48 +2032,6 @@ function renderCardCounter() {
       </div>
     `;
   }).join('');
-}
-
-function renderCoachPanel() {
-  dom.btnCoachToggle.classList.toggle('is-active', state.coachOpen);
-  dom.btnCoachToggle.setAttribute('aria-pressed', String(state.coachOpen));
-
-  if (!state.coachOpen) {
-    dom.coachPanel.hidden = true;
-    return;
-  }
-  dom.coachPanel.hidden = false;
-
-  if (state.roundEnded) {
-    state.currentCoach = null;
-    dom.coachMoveText.textContent = '本局已分胜负';
-    dom.coachReason.textContent = '复盘刚才的出牌节奏，准备下一局。';
-    dom.btnCoachApply.hidden = true;
-    return;
-  }
-
-  if (state.turn !== 0 || state.resolvingTrick) {
-    state.currentCoach = null;
-    const actor = state.resolvingTrick ? '本轮结算中' : `${PLAYERS[state.turn].name} 正在出牌`;
-    dom.coachMoveText.textContent = actor;
-    dom.coachReason.textContent = '留意对手打出的高牌与剩余张数，提前规划下一手拆牌方案。';
-    dom.btnCoachApply.hidden = true;
-    return;
-  }
-
-  const remaining = [state.hands[1].length, state.hands[2].length];
-  const res = coach(state.hands[0], state.lastMove, remaining);
-  state.currentCoach = res;
-
-  if (res && res.move) {
-    dom.coachMoveText.textContent = `建议出 ${formatMoveLabel(res.move)}`;
-    dom.coachReason.textContent = res.reason || '按当前局面优先打出此手更利于控场。';
-    dom.btnCoachApply.hidden = false;
-  } else {
-    dom.coachMoveText.textContent = '建议：不出（无牌可管）';
-    dom.coachReason.textContent = res?.reason || '当前无合法牌型（含拆牌与炸弹）可压过桌面，只能选择不出。';
-    dom.btnCoachApply.hidden = true;
-  }
 }
 
 function generateQuizQuestion() {
@@ -2384,17 +2343,6 @@ function bindEvents() {
   initAudioMixer({ sfx, btnSound: dom.btnSound, showToast });
 
   dom.btnRules.addEventListener('click', () => openModal('rules'));
-
-  dom.btnCoachToggle.addEventListener('click', () => {
-    state.coachOpen = !state.coachOpen;
-    renderCoachPanel();
-  });
-
-  dom.btnCoachApply.addEventListener('click', () => {
-    if (state.currentCoach?.move) {
-      selectMoveCards(state.currentCoach.move);
-    }
-  });
 
   dom.btnQuiz.addEventListener('click', openQuizModal);
   dom.btnQuizNext.addEventListener('click', generateQuizQuestion);

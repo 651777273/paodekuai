@@ -632,6 +632,7 @@ function chooseHard(hand, prev, legal, remaining) {
 
   const [nextCount, prevCount] = remaining;
   const minOpp = Math.min(nextCount, prevCount);
+  const byRank = groupByRank(hand);
   const baseEval = evaluateHand(hand);
   const candidates = pruneCandidates(hand, legal);
   const hasNonSingleLead = !prev && candidates.some(m => m.type !== '单张' && m.type !== '炸弹');
@@ -643,6 +644,12 @@ function chooseHard(hand, prev, legal, remaining) {
     const rem = removeCards(hand, m.cards);
     const remEval = evaluateHand(rem);
     let score = remEval.score;
+    const breaksBomb =
+      m.type !== '炸弹' &&
+      m.cards.some(c => c.r >= 3 && c.r <= 13 && (byRank.get(c.r)?.length || 0) === 4);
+    if (breaksBomb && !remEval.singleMove) {
+      score -= 220;
+    }
 
     if (remEval.singleMove && isUnbeatable(m)) {
       score += m.type === '炸弹' ? 460 : 420;
@@ -1097,6 +1104,13 @@ function scoreCheatCandidate(m, ctx) {
   const isEndgamePush = remEval.singleMove || remEval.turns <= 2;
 
   let score = remEval.score + evalControlRetention(rem, oppHands);
+  const byRank = ctx.byRank || groupByRank(hand);
+  const breaksBomb =
+    m.type !== '炸弹' &&
+    m.cards.some(c => c.r >= 3 && c.r <= 13 && (byRank.get(c.r)?.length || 0) === 4);
+  if (breaksBomb && !remEval.singleMove) {
+    score -= 220;
+  }
 
   // (1) 逆风保分止损：对手已听牌/必胜链时，优先压低自身剩牌跨过免扣/降档线
   if (defensiveMode) {

@@ -531,3 +531,18 @@ describe('自动过牌判断 shouldAutoPass()', () => {
     assert.equal(shouldAutoPass(hand3NoPair, prevPair), false);
   });
 });
+
+describe('严禁随意拆炸弹跟牌（困难 AI 与提示）', () => {
+  it('手握炸弹 6666 与 QQQ 跟对 4 时，绝不拆炸弹 6666 出对 6', () => {
+    const hand = sortCards(
+      cards('K♣', 'Q♠', 'Q♥', 'Q♦', 'J♠', '10♦', '7♠', '6♠', '6♥', '6♣', '6♦', '5♣', '4♥', '4♣', '3♠', '3♣')
+    );
+    const prevPair4 = analyze(cards('4♠', '4♦'));
+    const hardPick = choose(hand, prevPair4, 2, [14, 14]);
+    const coachPick = coach(hand, prevPair4, [14, 14]);
+    assert.ok(hardPick);
+    assert.ok(coachPick?.move);
+    assert.notEqual(hardPick.type === '对子' && hardPick.high === 6, true, '困难 AI 不应拆炸弹 6666 出对 6');
+    assert.notEqual(coachPick.move.type === '对子' && coachPick.move.high === 6, true, '提示不应拆炸弹 6666 出对 6');
+  });
+});
