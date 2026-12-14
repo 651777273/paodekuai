@@ -110,6 +110,11 @@ export function createMultiplayerServer({
       const pathname = decodeURIComponent(url.pathname);
 
       // Health check
+      if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/healthz') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(req.method === 'HEAD' ? undefined : 'ok');
+      }
+
       if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
@@ -364,8 +369,11 @@ export function createMultiplayerServer({
   };
 }
 
-// Direct CLI entrypoint
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+// Direct CLI or PM2 entrypoint
+const currentFile = path.resolve(fileURLToPath(import.meta.url));
+const isMain =
+  (process.argv[1] && path.resolve(process.argv[1]) === currentFile) ||
+  (process.env.pm_exec_path && path.resolve(process.env.pm_exec_path) === currentFile);
 if (isMain) {
   const port = Number(process.env.PORT || 3001);
   const host = process.env.HOST || '0.0.0.0';
@@ -374,4 +382,10 @@ if (isMain) {
     console.log(`跑得快多人联机服务已启动: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${addr.port}`);
     console.log(`SQLite 数据库: ${path.join(ROOT, 'data', 'paodekuai.db')}`);
   });
+  const shutdown = () => {
+    app.close().then(() => process.exit(0));
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
