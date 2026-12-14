@@ -12,6 +12,8 @@ import {
   sortCards,
   analyze,
   beats,
+  isMoveLegalForHand,
+  getIllegalMoveReason,
   moves,
   choose,
   coach,
@@ -21,17 +23,19 @@ import {
 import { mountTable, avatar, cardFace, cardBack } from './art.js';
 import {
   apiLogin,
-  apiRegister,
   apiFetchMe,
   apiLogout,
+  apiUpdateProfile,
   apiUploadAvatar,
+  apiUploadAvatarDataUrl,
   MultiplayerClient,
 } from './multiplayer.js';
+import { generateVirtualCharacterAvatar } from './avatar-generator.js';
 
 const DEFAULT_PLAYERS = [
-  { seat: 0, name: '我', gender: '男', avatarUrl: '', type: 'human' },
-  { seat: 1, name: '苏清澜', gender: '女', avatarUrl: '', type: 'bot' },
-  { seat: 2, name: '陆沉舟', gender: '男', avatarUrl: '', type: 'bot' },
+  { seat: 0, name: '我', gender: '男', avatarUrl: '', type: 'human', isBot: false, takenOver: false },
+  { seat: 1, name: '墨棋先生', gender: '男', avatarUrl: '', type: 'bot', isBot: true, takenOver: false },
+  { seat: 2, name: '白鹭算师', gender: '女', avatarUrl: '', type: 'bot', isBot: true, takenOver: false },
 ];
 
 const PLAYERS = DEFAULT_PLAYERS.map((p) => ({ ...p }));
@@ -632,25 +636,31 @@ const dom = {
   mpEntryAvatar: document.getElementById('mp-entry-avatar'),
   mpEntryLabel: document.getElementById('mp-entry-label'),
   modalMultiplayer: document.getElementById('modal-multiplayer'),
+  mpTitle: document.getElementById('mp-title'),
+  btnMpClose: document.getElementById('btn-mp-close'),
   mpConnPill: document.getElementById('mp-conn-pill'),
   mpAuthView: document.getElementById('mp-auth-view'),
-  mpAuthTabs: Array.from(document.querySelectorAll('.mp-auth-tab')),
   mpAuthError: document.getElementById('mp-auth-error'),
   mpLoginForm: document.getElementById('mp-login-form'),
   mpLoginPhone: document.getElementById('mp-login-phone'),
   mpLoginPassword: document.getElementById('mp-login-password'),
-  mpRegisterForm: document.getElementById('mp-register-form'),
-  mpRegPhone: document.getElementById('mp-reg-phone'),
-  mpRegNickname: document.getElementById('mp-reg-nickname'),
-  mpRegPassword: document.getElementById('mp-reg-password'),
   mpLobbyView: document.getElementById('mp-lobby-view'),
+  dealStage: document.getElementById('deal-stage'),
+  dealDeck: document.getElementById('deal-deck'),
+  dealDeckCount: document.getElementById('deal-deck-count'),
+  dealProgress: document.getElementById('deal-progress'),
+  dealFlyLayer: document.getElementById('deal-fly-layer'),
   mpProfileAvatar: document.getElementById('mp-profile-avatar'),
   mpProfileName: document.getElementById('mp-profile-name'),
   mpProfileGender: document.getElementById('mp-profile-gender'),
   mpProfilePhone: document.getElementById('mp-profile-phone'),
   mpProfileStats: document.getElementById('mp-profile-stats'),
   mpAvatarInput: document.getElementById('mp-avatar-input'),
+  btnMpGenAvatar: document.getElementById('btn-mp-gen-avatar'),
   btnMpLogout: document.getElementById('btn-mp-logout'),
+  mpProfileForm: document.getElementById('mp-profile-form'),
+  mpEditNickname: document.getElementById('mp-edit-nickname'),
+  btnMpSaveProfile: document.getElementById('btn-mp-save-profile'),
   mpDiffSelect: document.getElementById('mp-diff-select'),
   mpSeatsGrid: document.getElementById('mp-seats-grid'),
   mpLobbyHint: document.getElementById('mp-lobby-hint'),
@@ -659,10 +669,26 @@ const dom = {
   btnMpReturnLobby: document.getElementById('btn-mp-return-lobby'),
   btnMpResume: document.getElementById('btn-mp-resume'),
   btnMpStart: document.getElementById('btn-mp-start'),
+  actionCluster: document.querySelector('.action-cluster'),
+  spectatorBar: document.getElementById('spectator-bar'),
+  spectatorTip: document.getElementById('spectator-tip'),
+  specWatchBtns: Array.from(document.querySelectorAll('[data-watch-seat]')),
+  specLiveSpeed: document.getElementById('spec-live-speed'),
+  specLiveSpeedVal: document.getElementById('spec-live-speed-val'),
+  btnSpecReturnLobby: document.getElementById('btn-spec-return-lobby'),
+  mpSpectatorSection: document.getElementById('mp-spectator-section'),
+  mpSpecDiffs: [0, 1, 2].map((i) => document.getElementById(`mp-spec-diff-${i}`)),
+  mpSpecSpeed: document.getElementById('mp-spec-speed'),
+  mpSpecSpeedVal: document.getElementById('mp-spec-speed-val'),
+  btnMpStartSpectator: document.getElementById('btn-mp-start-spectator'),
 };
 
 const state = {
   networkMode: false,
+  spectatorMode: false,
+  watchAbsSeat: 0,
+  botSpeedMs: 1500,
+  botDifficulties: [1, 2, 3],
   mode: 'normal',
   difficulty: 1,
   coachOpen: true,
@@ -680,6 +706,7 @@ const state = {
   resolvingTrick: false,
   roundEnded: false,
   matchOver: false,
+  dealing: false,
   selectedIds: new Set(),
   hintCandidates: [],
   hintIndex: -1,
@@ -851,12 +878,186 @@ function startMatch() {
   startRound(0);
 }
 
+const DEAL_WAVES = [6, 5, 5];
+
+const dealAnim = {
+  active: false,
+  token: 0,
+  timers: [],
+};
+
+function shuffleCardsCopy(cards) {
+  const arr = cloneCards(cards);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function setDealActionLock(locked) {
+  if (dom.btnPlay) dom.btnPlay.disabled = locked || !evaluateHumanSelection().canPlay;
+  if (dom.btnPass) dom.btnPass.disabled = locked;
+  if (dom.btnHint) dom.btnHint.disabled = locked;
+  if (dom.btnClear) dom.btnClear.disabled = locked;
+}
+
+function stopDealAnimation() {
+  dealAnim.token += 1;
+  dealAnim.active = false;
+  state.dealing = false;
+  for (const id of dealAnim.timers) clearTimeout(id);
+  dealAnim.timers = [];
+  if (dom.dealStage) dom.dealStage.hidden = true;
+  if (dom.dealFlyLayer) dom.dealFlyLayer.innerHTML = '';
+}
+
+function spawnDealFlyCard(seat, delayMs) {
+  if (!dom.dealFlyLayer) return;
+  const vectors = [
+    { x: '0px', y: '34vh', rot: '0deg' },
+    { x: '34vw', y: '-10vh', rot: '18deg' },
+    { x: '-34vw', y: '-10vh', rot: '-18deg' },
+  ];
+  const vec = vectors[seat] || vectors[0];
+  const cardEl = document.createElement('span');
+  cardEl.className = 'deal-fly-card';
+  cardEl.style.setProperty('--fly-x', vec.x);
+  cardEl.style.setProperty('--fly-y', vec.y);
+  cardEl.style.setProperty('--fly-rot', vec.rot);
+  cardEl.style.animationDelay = `${delayMs}ms`;
+  dom.dealFlyLayer.appendChild(cardEl);
+  const cleanId = setTimeout(() => {
+    cardEl.remove();
+  }, delayMs + 340);
+  dealAnim.timers.push(cleanId);
+}
+
+function playDealAnimation({ starterSeat = 0, targetHands, finalStatusText, onComplete }) {
+  stopDealAnimation();
+  const token = dealAnim.token;
+  dealAnim.active = true;
+  state.dealing = true;
+
+  const start = Number.isInteger(starterSeat) ? ((starterSeat % 3) + 3) % 3 : 0;
+  const order = [start, (start + 1) % 3, (start + 2) % 3];
+  const reducedMotion =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  // 先以未理牌顺序分波展示，动画结束后自动理牌
+  const unsortedHands = targetHands.map((h) => shuffleCardsCopy(h));
+  const totalDeck = targetHands.reduce((sum, h) => sum + h.length, 0);
+  const revealedCounts = [0, 0, 0];
+
+  state.hands = [[], [], []];
+  state.statusText = '正在发牌（6 + 5 + 5）…';
+  if (dom.dealStage) dom.dealStage.hidden = false;
+  if (dom.dealDeckCount) dom.dealDeckCount.textContent = String(totalDeck);
+  if (dom.dealProgress) dom.dealProgress.textContent = '准备发牌…';
+
+  renderAll({ forceHands: true });
+  setDealActionLock(true);
+
+  const seatStepMs = reducedMotion ? 45 : 155;
+  const waveGapMs = reducedMotion ? 70 : 210;
+  let elapsed = reducedMotion ? 30 : 120;
+  let dealtTotal = 0;
+
+  DEAL_WAVES.forEach((waveSize, waveIdx) => {
+    const waveNum = waveIdx + 1;
+
+    order.forEach((seat, seatOffset) => {
+      const fireAt = elapsed;
+      const tid = setTimeout(() => {
+        if (dealAnim.token !== token) return;
+
+        const targetLen = targetHands[seat].length;
+        const prevCount = revealedCounts[seat];
+        const nextCount = Math.min(targetLen, prevCount + waveSize);
+        const gained = nextCount - prevCount;
+        revealedCounts[seat] = nextCount;
+        dealtTotal += gained;
+
+        if (dom.dealProgress) {
+          dom.dealProgress.textContent = `第 ${waveNum} 轮发牌 · 每人 ${waveSize} 张（${nextCount}/16）`;
+        }
+        if (dom.dealDeckCount) {
+          dom.dealDeckCount.textContent = String(Math.max(0, totalDeck - dealtTotal));
+        }
+
+        if (!reducedMotion && gained > 0) {
+          const flyCount = Math.min(gained, 3);
+          for (let k = 0; k < flyCount; k++) {
+            spawnDealFlyCard(seat, k * 34);
+          }
+        }
+        if (seatOffset === 0) {
+          sfx.deal();
+        }
+
+        state.hands[seat] = unsortedHands[seat].slice(0, nextCount);
+        renderAll({ forceHands: true });
+        setDealActionLock(true);
+      }, fireAt);
+
+      dealAnim.timers.push(tid);
+      elapsed += seatStepMs;
+    });
+
+    elapsed += waveGapMs;
+  });
+
+  const finishId = setTimeout(() => {
+    if (dealAnim.token !== token) return;
+
+    if (dom.dealProgress) dom.dealProgress.textContent = '发牌完成 · 自动理牌';
+    state.hands = targetHands.map((h) => sortCards(cloneCards(h)));
+    dealAnim.active = false;
+    state.dealing = false;
+    if (finalStatusText) {
+      state.statusText = finalStatusText;
+    }
+    if (dom.dealStage) dom.dealStage.hidden = true;
+    if (dom.dealFlyLayer) dom.dealFlyLayer.innerHTML = '';
+
+    renderAll({ forceHands: true });
+    setDealActionLock(false);
+
+    if (typeof onComplete === 'function') {
+      onComplete();
+    }
+  }, elapsed + (reducedMotion ? 40 : 180));
+
+  dealAnim.timers.push(finishId);
+}
+
+function syncTakeoverBadges() {
+  for (let i = 0; i < 3; i++) {
+    const nameEl = dom.names?.[i] || document.getElementById(`name-${i}`);
+    if (!nameEl) continue;
+    let badge = nameEl.parentElement?.querySelector(`.seat-takeover-badge[data-seat="${i}"]`);
+    if (PLAYERS[i]?.takenOver) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'seat-takeover-badge';
+        badge.dataset.seat = String(i);
+        badge.textContent = '电脑接管';
+        nameEl.insertAdjacentElement('afterend', badge);
+      }
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+}
+
 function startRound(starterSeat) {
   cancelPendingTimers();
+  stopDealAnimation();
   closeModal();
   state.bombDelta = [0, 0, 0];
   const dealt = deal(starterSeat);
-  state.hands = dealt.map((h) => sortCards(cloneCards(h)));
+  const fullHands = dealt.map((h) => sortCards(cloneCards(h)));
+  state.hands = [[], [], []];
   state.seenCards = [];
   state.playHistory = [];
   state.turn = starterSeat;
@@ -868,55 +1069,22 @@ function startRound(starterSeat) {
   state.roundEnded = false;
   state.selectedIds.clear();
   resetHints();
-  state.statusText =
+
+  const readyStatus =
     starterSeat === 0
       ? '新局开始，轮到你先手领出'
       : `第 ${state.round} 局开始，由 ${PLAYERS[starterSeat].name} 先手领出`;
 
-  renderAll({ forceHands: true });
-  sfx.deal();
-
-  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  if (!reducedMotion) {
-    const groups = [
-      Array.from(document.querySelectorAll('.hand-card')),
-      Array.from(document.querySelectorAll('#opp-hand-1 .opp-card')),
-      Array.from(document.querySelectorAll('#opp-hand-2 .opp-card'))
-    ];
-    const start = Number.isInteger(state.turn) ? ((state.turn % 3) + 3) % 3 : 0;
-    const order = [];
-    const maxLen = Math.max(groups[0].length, groups[1].length, groups[2].length);
-    for (let r = 0; r < maxLen; r++) {
-      for (let o = 0; o < 3; o++) {
-        const seat = (start + o) % 3;
-        const el = groups[seat][r];
-        if (el) order.push({ el, seat });
+  playDealAnimation({
+    starterSeat,
+    targetHands: fullHands,
+    finalStatusText: readyStatus,
+    onComplete: () => {
+      if (state.turn !== 0 && !state.networkMode) {
+        queueAiTurn();
       }
-    }
-    const offsets = ['0 -12px', '-10px 0', '10px 0'];
-    const duration = 160;
-    const step = order.length > 1 ? Math.min(9, Math.floor(420 / (order.length - 1))) : 0;
-    order.forEach(({ el, seat }, idx) => {
-      if (typeof el.animate === 'function') {
-        el.animate(
-          [
-            { opacity: 0, translate: offsets[seat] },
-            { opacity: 1, translate: '0 0' }
-          ],
-          {
-            duration,
-            delay: idx * step,
-            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-            fill: 'backwards'
-          }
-        );
-      }
-    });
-  }
-
-  if (state.turn !== 0) {
-    queueAiTurn();
-  }
+    },
+  });
 }
 
 function getSelectedCards() {
@@ -932,7 +1100,17 @@ function evaluateHumanSelection() {
   if (!move) {
     return { cards, move: null, canPlay: false, message: `已选 ${cards.length} 张 · 非合法牌型` };
   }
-  const canTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded;
+  const canTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
+  const hand = state.hands[0] || [];
+  const illegalReason = getIllegalMoveReason(move, hand, state.lastMove);
+  if (illegalReason) {
+    return {
+      cards,
+      move,
+      canPlay: false,
+      message: `${move.type} · ${illegalReason}`,
+    };
+  }
   if (!state.lastMove) {
     return {
       cards,
@@ -941,14 +1119,11 @@ function evaluateHumanSelection() {
       message: `${move.type} · ${canTurn ? '可以领出' : '等待你的回合'}`,
     };
   }
-  const ok = beats(move, state.lastMove);
   return {
     cards,
     move,
-    canPlay: canTurn && ok,
-    message: ok
-      ? `${move.type} · ${canTurn ? '可压过上家' : '等待你的回合'}`
-      : `${move.type} · 压不过当前桌面牌`,
+    canPlay: canTurn,
+    message: `${move.type} · ${canTurn ? '可压过上家' : '等待你的回合'}`,
   };
 }
 
@@ -1119,17 +1294,23 @@ function finishTrickReset(nextLeader) {
 
 function queueAiTurn() {
   const seat = state.turn;
-  if (seat === 0 || state.roundEnded || state.resolvingTrick) return;
+  if (seat === 0 || state.roundEnded || state.resolvingTrick || state.dealing) return;
 
   const delay = AI_DELAY_MS + Math.floor(Math.random() * 240);
   schedule(() => {
-    if (state.turn !== seat || state.roundEnded || state.resolvingTrick) return;
+    if (state.turn !== seat || state.roundEnded || state.resolvingTrick || state.dealing) return;
     const hand = state.hands[seat];
+    const nextSeat = (seat + 1) % 3;
+    const prevSeat = (seat + 2) % 3;
     const remaining = [
-      state.hands[(seat + 1) % 3].length,
-      state.hands[(seat + 2) % 3].length,
+      state.hands[nextSeat].length,
+      state.hands[prevSeat].length,
     ];
-    let chosen = choose(hand, state.lastMove, state.difficulty, remaining);
+    const context = {
+      oppHands: [state.hands[nextSeat], state.hands[prevSeat]],
+      scores: [state.scores[seat], state.scores[nextSeat], state.scores[prevSeat]],
+    };
+    let chosen = choose(hand, state.lastMove, state.difficulty, remaining, context);
 
     if (chosen && !validateMoveAgainstHand(chosen, hand, state.lastMove)) {
       chosen = null;
@@ -1158,7 +1339,7 @@ function validateMoveAgainstHand(move, hand, prev) {
   if (!move.cards.every((c) => handIds.has(c.id))) return false;
   const checked = analyze(move.cards);
   if (!checked) return false;
-  return beats(checked, prev);
+  return isMoveLegalForHand(checked, hand, prev);
 }
 
 function triggerBombEffect() {
@@ -1169,6 +1350,7 @@ function triggerBombEffect() {
 }
 
 function handleHumanPlay() {
+  if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
   const evalRes = evaluateHumanSelection();
   if (!evalRes.canPlay || !evalRes.move) {
@@ -1187,6 +1369,7 @@ function handleHumanPlay() {
 }
 
 function handleHumanPass() {
+  if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
   if (!state.lastMove) {
     showToast('当前由你领出，必须出牌');
@@ -1240,6 +1423,7 @@ function buildHintCandidates() {
 }
 
 function handleHumanHint() {
+  if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
   if (state.hintCandidates.length === 0) {
     state.hintCandidates = buildHintCandidates();
@@ -1325,6 +1509,40 @@ function handleBombMatchOver(bombResult) {
   openMatchSettlement(null, counts, result);
 }
 
+let settlementAutoTimer = null;
+let settlementCountdownTimer = null;
+
+function clearSettlementAutoClose() {
+  if (settlementAutoTimer !== null) {
+    clearTimeout(settlementAutoTimer);
+    settlementAutoTimer = null;
+  }
+  if (settlementCountdownTimer !== null) {
+    clearInterval(settlementCountdownTimer);
+    settlementCountdownTimer = null;
+  }
+}
+
+function scheduleSettlementAutoClose(buttonEl, baseLabel, onTrigger, delayMs = 2000) {
+  clearSettlementAutoClose();
+  let remainingSec = Math.max(1, Math.ceil(delayMs / 1000));
+  if (buttonEl) {
+    buttonEl.textContent = `${baseLabel} (${remainingSec}s)`;
+  }
+  settlementCountdownTimer = setInterval(() => {
+    remainingSec -= 1;
+    if (buttonEl && remainingSec > 0) {
+      buttonEl.textContent = `${baseLabel} (${remainingSec}s)`;
+    }
+  }, 1000);
+  settlementAutoTimer = setTimeout(() => {
+    clearSettlementAutoClose();
+    if (state.activeModal !== 'settlement') return;
+    closeModal();
+    onTrigger();
+  }, delayMs);
+}
+
 function openMatchSettlement(winner, counts, result) {
   const { scores, delta, over, leaders } = result;
   const bombDelta = result.bombDelta ?? state.bombDelta;
@@ -1406,40 +1624,79 @@ function openMatchSettlement(winner, counts, result) {
 
   dom.settlementBody.innerHTML = `${summaryNote}<div class="settle-list">${rowsHtml}</div>`;
 
+  clearSettlementAutoClose();
+
   if (state.networkMode) {
     if (over) {
       dom.settlementFooter.innerHTML = `
         <button class="act-btn act-secondary" type="button" data-action="mp-lobby">返回大厅</button>
         <button class="act-btn act-primary" type="button" data-action="mp-rematch">再来一场</button>
       `;
-      dom.settlementFooter.querySelector('[data-action="mp-lobby"]')?.addEventListener('click', () => mpClient.returnToLobby());
-      dom.settlementFooter.querySelector('[data-action="mp-rematch"]')?.addEventListener('click', () => mpClient.rematch());
+      dom.settlementFooter.querySelector('[data-action="mp-lobby"]')?.addEventListener('click', () => {
+        clearSettlementAutoClose();
+        mpClient.returnToLobby();
+      });
+      dom.settlementFooter.querySelector('[data-action="mp-rematch"]')?.addEventListener('click', () => {
+        clearSettlementAutoClose();
+        mpClient.rematch();
+      });
     } else {
       dom.settlementFooter.innerHTML = `
         <button class="act-btn act-secondary" type="button" data-action="mp-lobby">返回大厅</button>
         <button class="act-btn act-primary" type="button" data-action="mp-next">开始下一局</button>
       `;
-      dom.settlementFooter.querySelector('[data-action="mp-lobby"]')?.addEventListener('click', () => mpClient.returnToLobby());
-      dom.settlementFooter.querySelector('[data-action="mp-next"]')?.addEventListener('click', () => mpClient.nextRound());
+      dom.settlementFooter.querySelector('[data-action="mp-lobby"]')?.addEventListener('click', () => {
+        clearSettlementAutoClose();
+        mpClient.returnToLobby();
+      });
+      dom.settlementFooter.querySelector('[data-action="mp-next"]')?.addEventListener('click', () => {
+        clearSettlementAutoClose();
+        mpClient.nextRound();
+      });
     }
   } else if (over) {
     dom.settlementFooter.innerHTML = `
       <button class="act-btn act-primary" type="button" data-action="new-match">再来一场</button>
     `;
-    dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', startMatch);
+    dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', () => {
+      clearSettlementAutoClose();
+      startMatch();
+    });
   } else {
     dom.settlementFooter.innerHTML = `
       <button class="act-btn act-secondary" type="button" data-action="new-match">重开整场</button>
       <button class="act-btn act-primary" type="button" data-action="next-round">开始下一局</button>
     `;
-    dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', startMatch);
+    dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', () => {
+      clearSettlementAutoClose();
+      startMatch();
+    });
     dom.settlementFooter.querySelector('[data-action="next-round"]')?.addEventListener('click', () => {
+      clearSettlementAutoClose();
       state.round += 1;
       startRound(winner);
     });
   }
 
   openModal('settlement');
+
+  // 单局结算（及观战终局）2 秒后自动关闭弹窗并继续下一局
+  if (!over) {
+    const nextBtn = dom.settlementFooter.querySelector('[data-action="mp-next"], [data-action="next-round"]');
+    scheduleSettlementAutoClose(nextBtn, '开始下一局', () => {
+      if (state.networkMode) {
+        mpClient.nextRound();
+      } else {
+        state.round += 1;
+        startRound(winner);
+      }
+    }, 2000);
+  } else if (state.networkMode && state.spectatorMode) {
+    const rematchBtn = dom.settlementFooter.querySelector('[data-action="mp-rematch"]');
+    scheduleSettlementAutoClose(rematchBtn, '再来一场', () => {
+      mpClient.rematch();
+    }, 2000);
+  }
 }
 
 function setMode(nextMode) {
@@ -1526,7 +1783,7 @@ function isRedHistorySuit(suit) {
 }
 
 function getHistoryPlayerName(seat) {
-  return (PLAYERS && PLAYERS[seat] && PLAYERS[seat].name) || (seat === 0 ? '我' : seat === 1 ? '苏清澜' : '陆沉舟');
+  return (PLAYERS && PLAYERS[seat] && PLAYERS[seat].name) || (seat === 0 ? '我' : seat === 1 ? '墨棋先生' : '白鹭算师');
 }
 
 function getPlayHistorySignature(history) {
@@ -1994,7 +2251,23 @@ function syncHandSelectionClasses() {
 }
 
 function updateActionControls() {
-  const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded;
+  if (state.networkMode && state.spectatorMode) {
+    if (dom.actionCluster) dom.actionCluster.hidden = true;
+    if (dom.spectatorBar) dom.spectatorBar.hidden = false;
+    dom.btnPlay.disabled = true;
+    dom.btnPass.disabled = true;
+    dom.btnHint.disabled = true;
+    dom.btnClear.disabled = true;
+    dom.selectionHint.textContent = '';
+    dom.selectionHint.classList.remove('is-valid', 'is-invalid');
+    renderSpectatorBar();
+    return;
+  }
+
+  if (dom.actionCluster) dom.actionCluster.hidden = false;
+  if (dom.spectatorBar) dom.spectatorBar.hidden = true;
+
+  const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
   const evalRes = evaluateHumanSelection();
   const followMoves = myTurn && state.lastMove ? moves(state.hands[0] || [], state.lastMove) : [];
   const mustBeat = followMoves.length > 0;
@@ -2285,6 +2558,7 @@ function openModal(name) {
 }
 
 function closeModal() {
+  clearSettlementAutoClose();
   state.activeModal = null;
   dom.modalBackdrop.hidden = true;
   dom.modalRules.hidden = true;
@@ -2383,7 +2657,7 @@ function bindEvents() {
 
   dom.diffSelect.addEventListener('change', () => {
     state.difficulty = Number(dom.diffSelect.value);
-    const labels = ['简单', '中等', '困难'];
+    const labels = ['简单', '中等', '困难', '作弊'];
     showToast(`AI 难度已切换为「${labels[state.difficulty] || '中等'}」`);
   });
 
@@ -2421,12 +2695,16 @@ function bindEvents() {
 
   dom.modalBackdrop.addEventListener('click', (e) => {
     if (e.target === dom.modalBackdrop && state.activeModal !== 'settlement') {
+      if (state.activeModal === 'multiplayer' && !mp.user) return;
       closeModal();
     }
   });
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
-    btn.addEventListener('click', closeModal);
+    btn.addEventListener('click', () => {
+      if (state.activeModal === 'multiplayer' && !mp.user) return;
+      closeModal();
+    });
   });
 
   bindHandSelectionEvents();
@@ -2438,6 +2716,7 @@ function bindEvents() {
 
     if (e.key === 'Escape') {
       if (state.activeModal && state.activeModal !== 'settlement') {
+        if (state.activeModal === 'multiplayer' && !mp.user) return;
         e.preventDefault();
         closeModal();
       } else if (!state.activeModal && state.selectedIds.size > 0) {
@@ -2469,7 +2748,10 @@ const mp = {
   snapshot: null,
   lastEventSeq: 0,
   lastSettlementKey: '',
-  authTab: 'login',
+  profileDirty: false,
+  generatingAvatar: false,
+  pendingSnapshot: null,
+  pendingEvents: [],
 };
 
 const mpClient = new MultiplayerClient({
@@ -2507,12 +2789,103 @@ function restoreDefaultPlayers() {
   state.lastAvatarSignatures = ['', '', ''];
 }
 
+const DIFFICULTY_LABELS = ['简单', '中等', '困难', '作弊'];
+const SPEC_SEAT_LABELS = ['1号 · 墨棋先生', '2号 · 白鹭算师', '3号 · 玄机道长'];
+
+function syncDifficultyBadges() {
+  for (let i = 0; i < 3; i++) {
+    const nameEl = document.getElementById(`name-${i}`);
+    const row = nameEl?.parentElement;
+    if (!row) continue;
+    let badge = row.querySelector('.diff-badge');
+    const p = PLAYERS[i];
+    const shouldShow =
+      state.networkMode &&
+      state.spectatorMode &&
+      p &&
+      (p.isBot || p.type === 'bot') &&
+      Number.isInteger(p.difficulty);
+
+    if (!shouldShow) {
+      if (badge) badge.remove();
+      continue;
+    }
+
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'diff-badge';
+      row.appendChild(badge);
+    }
+    const d = p.difficulty;
+    badge.className = `diff-badge is-diff-${d}`;
+    badge.textContent = DIFFICULTY_LABELS[d] || '中等';
+  }
+}
+
+function renderSpectatorBar() {
+  const isSpec = Boolean(state.networkMode && state.spectatorMode);
+  dom.app.dataset.spectating = String(isSpec);
+
+  const turnTag0 = document.getElementById('turn-tag-0');
+  if (turnTag0) {
+    turnTag0.textContent = isSpec ? '思考出牌' : '轮到你';
+  }
+
+  if (!dom.spectatorBar) return;
+  dom.spectatorBar.hidden = !isSpec;
+  if (dom.actionCluster) dom.actionCluster.hidden = isSpec;
+  if (!isSpec) return;
+
+  dom.specWatchBtns.forEach((btn) => {
+    const absIdx = Number(btn.dataset.watchSeat);
+    const active = absIdx === state.watchAbsSeat;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    const diffIdx = state.botDifficulties?.[absIdx] ?? 1;
+    const diffLabel = DIFFICULTY_LABELS[diffIdx] || '中等';
+    btn.textContent = `${SPEC_SEAT_LABELS[absIdx] || `${absIdx + 1}号座`}（${diffLabel}）`;
+  });
+
+  const secStr = (Math.max(1000, Math.min(3000, state.botSpeedMs || 1500)) / 1000).toFixed(1);
+  if (dom.specLiveSpeed && document.activeElement !== dom.specLiveSpeed) {
+    dom.specLiveSpeed.value = secStr;
+  }
+  if (dom.specLiveSpeedVal) {
+    dom.specLiveSpeedVal.textContent = `${secStr} 秒`;
+  }
+
+  if (dom.spectatorTip) {
+    const watchedName = PLAYERS[0]?.name || SPEC_SEAT_LABELS[state.watchAbsSeat] || '电脑';
+    const watchedDiff = DIFFICULTY_LABELS[PLAYERS[0]?.difficulty ?? state.botDifficulties?.[state.watchAbsSeat] ?? 1] || '中等';
+    const handCount = state.hands[0]?.length ?? 0;
+    if (state.roundEnded) {
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 本局已结束`;
+    } else if (state.turn === 0 && !state.resolvingTrick) {
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 当前轮到 TA 出牌（剩余 ${handCount} 张）`;
+    } else if (state.resolvingTrick) {
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 本轮牌权结算中（剩余 ${handCount} 张）`;
+    } else {
+      const actorName = PLAYERS[state.turn]?.name || '对手';
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 剩余 ${handCount} 张 · 正在观察 ${actorName} 出牌`;
+    }
+  }
+}
+
 function exitNetworkMode(restartLocal = true) {
+  stopDealAnimation();
+  mp.pendingSnapshot = null;
+  mp.pendingEvents = [];
   const wasNetwork = state.networkMode;
   state.networkMode = false;
+  state.spectatorMode = false;
+  state.watchAbsSeat = 0;
   dom.app.dataset.network = 'false';
+  dom.app.dataset.spectating = 'false';
   mp.lastSettlementKey = '';
   restoreDefaultPlayers();
+  syncTakeoverBadges();
+  syncDifficultyBadges();
+  renderSpectatorBar();
   if (wasNetwork && restartLocal) {
     startMatch();
   }
@@ -2527,18 +2900,6 @@ function showMpAuthError(msg) {
     dom.mpAuthError.hidden = false;
     dom.mpAuthError.textContent = msg;
   }
-}
-
-function switchMpAuthTab(tab) {
-  mp.authTab = tab === 'register' ? 'register' : 'login';
-  showMpAuthError('');
-  for (const btn of dom.mpAuthTabs) {
-    const active = btn.dataset.authTab === mp.authTab;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', String(active));
-  }
-  if (dom.mpLoginForm) dom.mpLoginForm.hidden = mp.authTab !== 'login';
-  if (dom.mpRegisterForm) dom.mpRegisterForm.hidden = mp.authTab !== 'register';
 }
 
 function openMultiplayerModal() {
@@ -2558,14 +2919,25 @@ function renderMultiplayerEntryButton() {
   }
   dom.mpEntryAvatar.hidden = false;
   dom.mpEntryAvatar.innerHTML = renderPlayerAvatarHtml(mp.user, 0);
-  const statusTag = state.networkMode ? '联机中' : '大厅';
+  const statusTag = state.networkMode ? (state.spectatorMode ? '观战中' : '联机中') : '大厅';
   dom.mpEntryLabel.textContent = `${mp.user.nickname} · ${statusTag}`;
+}
+
+function syncProfileEditInputs() {
+  if (!mp.user || !dom.mpProfileForm) return;
+  if (dom.mpEditNickname) dom.mpEditNickname.value = mp.user.nickname || '';
+  const genderVal = mp.user.gender === '女' ? '女' : '男';
+  const radio = dom.mpProfileForm.querySelector(`input[name="edit-gender"][value="${genderVal}"]`);
+  if (radio) radio.checked = true;
+  mp.profileDirty = false;
 }
 
 function renderMultiplayerLobby() {
   if (!dom.modalMultiplayer) return;
 
   if (!mp.user) {
+    if (dom.mpTitle) dom.mpTitle.textContent = '跑得快 · 身份验证';
+    if (dom.btnMpClose) dom.btnMpClose.hidden = true;
     dom.mpAuthView.hidden = false;
     dom.mpLobbyView.hidden = true;
     dom.mpModalFooter.hidden = true;
@@ -2573,6 +2945,8 @@ function renderMultiplayerLobby() {
     return;
   }
 
+  if (dom.mpTitle) dom.mpTitle.textContent = '跑得快 · 联机大厅';
+  if (dom.btnMpClose) dom.btnMpClose.hidden = false;
   dom.mpAuthView.hidden = true;
   dom.mpLobbyView.hidden = false;
   dom.mpModalFooter.hidden = false;
@@ -2588,12 +2962,19 @@ function renderMultiplayerLobby() {
   dom.mpProfilePhone.textContent = `手机号：${mp.user.phone}`;
   dom.mpProfileStats.textContent = `战绩：${mp.user.gamesWon || 0} 胜 / ${mp.user.gamesPlayed || 0} 场`;
 
+  if (!mp.profileDirty) {
+    syncProfileEditInputs();
+  }
+
   const lobby = mp.snapshot?.lobby || {
     phase: 'lobby',
     seats: [null, null, null],
     mySeat: -1,
     humanCount: 0,
     difficulty: 1,
+    spectatorMode: false,
+    botDifficulties: [1, 2, 3],
+    botSpeedMs: 1500,
     canStart: false,
   };
 
@@ -2614,9 +2995,9 @@ function renderMultiplayerLobby() {
             <div class="mp-seat-avatar">+</div>
             <div class="mp-seat-name">空座</div>
             <div class="mp-seat-tags">
-              <span class="mp-seat-tag">等待入座</span>
+              <span class="mp-seat-tag">等待加入</span>
             </div>
-            <button class="mp-seat-btn" type="button" data-mp-sit="${idx}" ${canSit ? '' : 'disabled'}>点击入座</button>
+            <button class="mp-seat-btn" type="button" data-mp-sit="${idx}" ${canSit ? '' : 'disabled'}>加入牌桌</button>
           </div>
         `;
       }
@@ -2634,7 +3015,12 @@ function renderMultiplayerLobby() {
 
       const tags = [];
       if (isBot) {
-        tags.push('<span class="mp-seat-tag is-bot">电脑补位</span>');
+        if (seat.takenOver) {
+          tags.push('<span class="mp-seat-tag is-takeover">电脑接管</span>');
+        } else {
+          const dLabel = DIFFICULTY_LABELS[seat.difficulty] || '';
+          tags.push(`<span class="mp-seat-tag is-bot">${dLabel ? `电脑·${dLabel}` : '电脑补位'}</span>`);
+        }
       } else {
         tags.push(`<span class="mp-seat-tag">${escapeHtml(seat.gender || '男')}</span>`);
         if (isMe) tags.push('<span class="mp-seat-tag is-me">我</span>');
@@ -2672,42 +3058,72 @@ function renderMultiplayerLobby() {
 
   dom.mpSeatsGrid.innerHTML = seatsHtml;
 
-  // Lobby hint & footer buttons
+  // 观战学习配置区状态同步
   const inMatch = lobby.phase === 'playing' || lobby.phase === 'settled';
-  if (inMatch) {
+  const isSpectatingMatch = Boolean(inMatch && lobby.spectatorMode);
+
+  dom.mpSpecDiffs.forEach((sel) => {
+    if (sel) sel.disabled = inMatch;
+  });
+  document.querySelectorAll('input[name="spec-watch-seat"]').forEach((radio) => {
+    radio.disabled = inMatch;
+  });
+  if (dom.mpSpecSpeed) {
+    dom.mpSpecSpeed.disabled = inMatch;
+  }
+  if (dom.btnMpStartSpectator) {
+    dom.btnMpStartSpectator.disabled = inMatch || !mp.connected;
+  }
+
+  // Lobby hint & footer buttons
+  if (isSpectatingMatch) {
+    dom.mpLobbyHint.textContent = '当前牌桌正在进行 3 电脑观战学习，可回到牌桌继续观察或结束并返回大厅。';
+  } else if (inMatch) {
     dom.mpLobbyHint.textContent =
       lobby.mySeat >= 0
         ? '当前牌桌正在进行联机对局，可随时回到牌局或结束并返回大厅。'
-        : '当前牌桌已开局，请等待本场对局结束后入座。';
+        : '当前牌桌已开局，请等待本场对局结束后加入。';
   } else if (lobby.humanCount >= 3) {
-    dom.mpLobbyHint.textContent = '已满 3/3 名真人玩家入座，点击「开始对局」立即开战！';
+    dom.mpLobbyHint.textContent = '已满 3/3 名真人玩家入座，点击「开始玩」立即开战！';
   } else if (lobby.humanCount === 2) {
     dom.mpLobbyHint.textContent =
       lobby.mySeat >= 0
-        ? '已入座 2/3 人，点击「开始对局」将自动加入 1 名电脑玩家！'
-        : '已有 2 名玩家入座，你可抢占最后 1 个空座一起 3 人联机！';
+        ? '已入座 2/3 人，可等待第 3 位玩家，或直接点击「开始玩」自动补 1 名电脑！'
+        : '已有 2 名玩家入座，点击空座加入即可一起 3 人联机！';
   } else if (lobby.humanCount === 1) {
     dom.mpLobbyHint.textContent =
       lobby.mySeat >= 0
-        ? '已入座 1/3 人，再等待 1 名好友入座即可点击开始（2 人开局自动补 1 个电脑）。'
-        : '已有 1 名玩家入座，点击空座入座后即可 2 人 + 1 电脑开局！';
+        ? '已加入牌桌（1/3 人），可等待其他玩家入座，也可直接点击「开始玩」自动补 2 名电脑！'
+        : '已有 1 名玩家入座，点击空座加入牌桌一起玩！';
   } else {
-    dom.mpLobbyHint.textContent = '请选择任意空座入座（2 名玩家入座点击开始将自动补入 1 名电脑）。';
+    dom.mpLobbyHint.textContent = '请先点击任意空座「加入牌桌」，或在下方直接开启「3 电脑观战学习」。';
   }
 
   dom.btnMpStart.hidden = inMatch;
   dom.btnMpStart.disabled = !lobby.canStart;
-  dom.btnMpStart.textContent = lobby.humanCount === 2 ? '开始对局（+1电脑）' : '开始对局';
-  dom.btnMpResume.hidden = !(inMatch && lobby.mySeat >= 0);
-  dom.btnMpReturnLobby.hidden = !(inMatch && lobby.mySeat >= 0);
-  dom.btnMpOffline.hidden = inMatch && lobby.mySeat >= 0;
+  dom.btnMpStart.textContent =
+    lobby.humanCount === 1
+      ? '开始玩（补2电脑）'
+      : lobby.humanCount === 2
+        ? '开始玩（补1电脑）'
+        : '开始玩';
+
+  const canResumeOrReturn = inMatch && (lobby.mySeat >= 0 || isSpectatingMatch);
+  dom.btnMpResume.hidden = !canResumeOrReturn;
+  dom.btnMpResume.textContent = isSpectatingMatch ? '回到观战' : '回到牌局';
+  dom.btnMpReturnLobby.hidden = !canResumeOrReturn;
+  dom.btnMpReturnLobby.textContent = isSpectatingMatch ? '结束观战返回大厅' : '退出牌局（电脑接管）';
+  dom.btnMpOffline.hidden = canResumeOrReturn;
 }
 
 function handleMultiplayerEventEffects(ev) {
   if (!ev) return;
   switch (ev.kind) {
     case 'deal':
-      sfx.deal();
+      // 发牌音效由 playDealAnimation 分波触发，避免重复播放
+      break;
+    case 'bot-takeover':
+      showToast(ev.toastText || `${ev.originalName || '玩家'} 已退出，剩余牌局由电脑接管`, 3200);
       break;
     case 'play':
       if (ev.isBomb) {
@@ -2734,14 +3150,27 @@ function handleMultiplayerEventEffects(ev) {
   }
 }
 
-function applyMultiplayerSnapshot(snap) {
+function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
   mp.snapshot = snap;
-  const isNewEvent = typeof snap.eventSeq === 'number' && snap.eventSeq > mp.lastEventSeq;
+  const isNewEvent = !fromPending && typeof snap.eventSeq === 'number' && snap.eventSeq > mp.lastEventSeq;
   if (typeof snap.eventSeq === 'number') {
     mp.lastEventSeq = Math.max(mp.lastEventSeq, snap.eventSeq);
   }
 
+  // 联机发牌动画播放期间，若收到同局后续状态（如先手电脑已出牌或玩家接管），缓冲不丢消息
+  const isNewDealEvent = isNewEvent && snap.lastEvent?.kind === 'deal';
+  if (dealAnim.active && snap.phase === 'playing' && !isNewDealEvent) {
+    mp.pendingSnapshot = snap;
+    if (isNewEvent && snap.lastEvent) {
+      mp.pendingEvents.push(snap.lastEvent);
+    }
+    return;
+  }
+
   if (snap.phase === 'lobby') {
+    stopDealAnimation();
+    mp.pendingSnapshot = null;
+    mp.pendingEvents = [];
     const wasInMatch = state.networkMode;
     if (wasInMatch) {
       exitNetworkMode(true);
@@ -2766,14 +3195,39 @@ function applyMultiplayerSnapshot(snap) {
   // Playing or settled
   const g = snap.game;
   if (!g || !g.isSeated) {
+    if (state.networkMode) {
+      exitNetworkMode(true);
+      if (state.activeModal === 'settlement') {
+        closeModal();
+      }
+      openMultiplayerModal();
+      showToast('已离开牌桌，剩余牌局已由电脑接管', 2600);
+    }
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();
     return;
   }
 
   cancelPendingTimers();
+  if (snap.phase === 'settled' || isNewDealEvent) {
+    stopDealAnimation();
+    mp.pendingSnapshot = null;
+    mp.pendingEvents = [];
+  }
+
+  const isSpec = Boolean(g.isSpectating);
   state.networkMode = true;
+  state.spectatorMode = isSpec;
+  state.watchAbsSeat = isSpec ? (g.watchAbsSeat ?? 0) : 0;
+  if (typeof g.botSpeedMs === 'number') {
+    state.botSpeedMs = g.botSpeedMs;
+  }
+  if (Array.isArray(g.botDifficulties) && g.botDifficulties.length === 3) {
+    state.botDifficulties = [...g.botDifficulties];
+  }
+
   dom.app.dataset.network = 'true';
+  dom.app.dataset.spectating = String(isSpec);
   state.mode = 'normal';
   dom.app.dataset.mode = 'normal';
   dom.trainingBar.hidden = true;
@@ -2785,6 +3239,9 @@ function applyMultiplayerSnapshot(snap) {
       PLAYERS[i].gender = p.gender;
       PLAYERS[i].avatarUrl = p.avatarUrl || '';
       PLAYERS[i].type = p.type;
+      PLAYERS[i].isBot = Boolean(p.isBot || p.type === 'bot');
+      PLAYERS[i].takenOver = Boolean(p.takenOver);
+      PLAYERS[i].difficulty = p.difficulty;
     }
   }
 
@@ -2804,22 +3261,20 @@ function applyMultiplayerSnapshot(snap) {
   state.roundEnded = Boolean(g.roundEnded);
   state.matchOver = Boolean(g.matchOver);
   state.statusText = g.statusText || '';
-
-  if (snap.phase === 'settled' && g.settlement?.remainingHands) {
-    state.hands = g.settlement.remainingHands.map((h) => sortCards(cloneCards(h)));
-  } else {
-    state.hands = [
-      sortCards(cloneCards(g.myHand || [])),
-      placeholderCards(1, g.handCounts[1]),
-      placeholderCards(2, g.handCounts[2]),
-    ];
+  if (isSpec) {
+    state.selectedIds.clear();
   }
+
+  const targetHands =
+    snap.phase === 'settled' && g.settlement?.remainingHands
+      ? g.settlement.remainingHands.map((h) => sortCards(cloneCards(h)))
+      : [
+          sortCards(cloneCards(g.myHand || [])),
+          placeholderCards(1, g.handCounts[1]),
+          placeholderCards(2, g.handCounts[2]),
+        ];
 
   resetHints();
-
-  if (isNewEvent && snap.lastEvent) {
-    handleMultiplayerEventEffects(snap.lastEvent);
-  }
 
   if (snap.phase === 'playing') {
     mp.lastSettlementKey = '';
@@ -2828,7 +3283,48 @@ function applyMultiplayerSnapshot(snap) {
     }
   }
 
+  // 联机开局新发牌事件：播放 6+5+5 发牌动画，结束后自动理牌并回放缓冲消息
+  if (isNewDealEvent && snap.phase === 'playing') {
+    const starterRel = snap.lastEvent.seat ?? g.turn ?? 0;
+    const finalStatus = g.statusText || '';
+    renderMultiplayerEntryButton();
+    renderMultiplayerLobby();
+    syncTakeoverBadges();
+    syncDifficultyBadges();
+    renderSpectatorBar();
+
+    playDealAnimation({
+      starterSeat: starterRel,
+      targetHands,
+      finalStatusText: finalStatus,
+      onComplete: () => {
+        syncTakeoverBadges();
+        syncDifficultyBadges();
+        renderSpectatorBar();
+        const queuedEvents = mp.pendingEvents.splice(0);
+        const queuedSnap = mp.pendingSnapshot;
+        mp.pendingSnapshot = null;
+        if (queuedSnap) {
+          applyMultiplayerSnapshot(queuedSnap, { fromPending: true });
+          for (const qEv of queuedEvents) {
+            handleMultiplayerEventEffects(qEv);
+          }
+        }
+      },
+    });
+    return;
+  }
+
+  state.hands = targetHands;
+
+  if (isNewEvent && snap.lastEvent) {
+    handleMultiplayerEventEffects(snap.lastEvent);
+  }
+
   renderAll({ forceHands: true });
+  syncTakeoverBadges();
+  syncDifficultyBadges();
+  renderSpectatorBar();
   renderMultiplayerEntryButton();
   renderMultiplayerLobby();
 
@@ -2843,7 +3339,7 @@ function applyMultiplayerSnapshot(snap) {
         sfx.lose();
       }
       openMatchSettlement(s.winner, s.counts, s);
-      if (s.over) {
+      if (s.over && !isSpec) {
         apiFetchMe().then((u) => {
           if (u) {
             mp.user = u;
@@ -2858,10 +3354,6 @@ function applyMultiplayerSnapshot(snap) {
 
 function bindMultiplayerEvents() {
   dom.btnMultiplayer?.addEventListener('click', openMultiplayerModal);
-
-  for (const tabBtn of dom.mpAuthTabs) {
-    tabBtn.addEventListener('click', () => switchMpAuthTab(tabBtn.dataset.authTab));
-  }
 
   dom.mpLoginForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2881,26 +3373,6 @@ function bindMultiplayerEvents() {
     }
   });
 
-  dom.mpRegisterForm?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    showMpAuthError('');
-    const phone = dom.mpRegPhone.value.trim();
-    const nickname = dom.mpRegNickname.value.trim();
-    const gender = dom.mpRegisterForm.querySelector('input[name="reg-gender"]:checked')?.value || '男';
-    const password = dom.mpRegPassword.value;
-    try {
-      const { token, user } = await apiRegister({ phone, nickname, gender, password });
-      mp.user = user;
-      dom.mpRegPassword.value = '';
-      renderMultiplayerEntryButton();
-      renderMultiplayerLobby();
-      mpClient.connect(token);
-      showToast(`注册成功，欢迎 ${user.nickname}！`);
-    } catch (err) {
-      showMpAuthError(err.message || '注册失败');
-    }
-  });
-
   dom.mpAvatarInput?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -2917,16 +3389,75 @@ function bindMultiplayerEvents() {
     }
   });
 
+  dom.btnMpGenAvatar?.addEventListener('click', async () => {
+    if (!mp.user || mp.generatingAvatar) return;
+    mp.generatingAvatar = true;
+    dom.btnMpGenAvatar.disabled = true;
+    dom.btnMpGenAvatar.textContent = '生成中…';
+    try {
+      const selectedGender =
+        dom.mpProfileForm?.querySelector('input[name="edit-gender"]:checked')?.value ||
+        mp.user.gender ||
+        '男';
+      const { dataUrl, title, styleName } = await generateVirtualCharacterAvatar(selectedGender);
+      const { user } = await apiUploadAvatarDataUrl(dataUrl);
+      mp.user = user;
+      renderMultiplayerEntryButton();
+      renderMultiplayerLobby();
+      showToast(`已生成虚拟人物「${title}」（${styleName}）`, 2800);
+    } catch (err) {
+      showToast(err.message || '生成虚拟人物失败', 2600);
+    } finally {
+      mp.generatingAvatar = false;
+      dom.btnMpGenAvatar.disabled = false;
+      dom.btnMpGenAvatar.textContent = '生成虚拟人物';
+    }
+  });
+
+  dom.mpEditNickname?.addEventListener('input', () => {
+    mp.profileDirty = true;
+  });
+
+  dom.mpProfileForm?.querySelectorAll('input[name="edit-gender"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      mp.profileDirty = true;
+    });
+  });
+
+  dom.mpProfileForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!mp.user) return;
+    const nickname = dom.mpEditNickname.value.trim();
+    const gender =
+      dom.mpProfileForm.querySelector('input[name="edit-gender"]:checked')?.value || mp.user.gender || '男';
+    if (!nickname) {
+      showToast('请输入昵称', 2000);
+      return;
+    }
+    try {
+      const { user } = await apiUpdateProfile({ nickname, gender });
+      mp.user = user;
+      mp.profileDirty = false;
+      renderMultiplayerEntryButton();
+      renderMultiplayerLobby();
+      showToast(`资料已更新：${user.nickname}（${user.gender}）`);
+    } catch (err) {
+      showToast(err.message || '资料更新失败', 2600);
+    }
+  });
+
   dom.btnMpLogout?.addEventListener('click', async () => {
     await apiLogout();
     mpClient.disconnect();
     mp.user = null;
     mp.snapshot = null;
     mp.connected = false;
+    mp.profileDirty = false;
     exitNetworkMode(true);
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();
-    showToast('已退出登录');
+    openMultiplayerModal();
+    showToast('已退出登录，请重新验证身份');
   });
 
   dom.mpSeatsGrid?.addEventListener('click', (e) => {
@@ -2964,14 +3495,57 @@ function bindMultiplayerEvents() {
   dom.btnMpOffline?.addEventListener('click', () => {
     closeModal();
   });
+
+  dom.mpSpecSpeed?.addEventListener('input', () => {
+    const sec = Number(dom.mpSpecSpeed.value || 1.5);
+    if (dom.mpSpecSpeedVal) {
+      dom.mpSpecSpeedVal.textContent = `${sec.toFixed(1)} 秒`;
+    }
+  });
+
+  dom.btnMpStartSpectator?.addEventListener('click', () => {
+    const botDifficulties = dom.mpSpecDiffs.map((el, idx) => Number(el?.value ?? (idx + 1)));
+    const watchRadio = document.querySelector('input[name="spec-watch-seat"]:checked');
+    const watchSeat = Number(watchRadio?.value ?? 0);
+    const botSpeedMs = Math.round(Number(dom.mpSpecSpeed?.value ?? 1.5) * 1000);
+    mpClient.startSpectator({ botDifficulties, watchSeat, botSpeedMs });
+  });
+
+  dom.specWatchBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const seatIdx = Number(btn.dataset.watchSeat);
+      if (!Number.isInteger(seatIdx) || seatIdx < 0 || seatIdx > 2) return;
+      mpClient.setWatchSeat(seatIdx);
+    });
+  });
+
+  dom.specLiveSpeed?.addEventListener('input', () => {
+    const sec = Number(dom.specLiveSpeed.value || 1.5);
+    if (dom.specLiveSpeedVal) {
+      dom.specLiveSpeedVal.textContent = `${sec.toFixed(1)} 秒`;
+    }
+  });
+
+  dom.specLiveSpeed?.addEventListener('change', () => {
+    const speedMs = Math.round(Number(dom.specLiveSpeed.value || 1.5) * 1000);
+    mpClient.setBotSpeed(speedMs);
+  });
+
+  dom.btnSpecReturnLobby?.addEventListener('click', () => {
+    mpClient.returnToLobby();
+  });
 }
 
 async function restoreMultiplayerSession() {
   const user = await apiFetchMe();
-  if (!user) return;
+  if (!user) {
+    openMultiplayerModal();
+    return;
+  }
   mp.user = user;
+  mp.profileDirty = false;
   renderMultiplayerEntryButton();
-  renderMultiplayerLobby();
+  openMultiplayerModal();
   mpClient.connect();
 }
 
@@ -2995,6 +3569,8 @@ function init() {
   bindMultiplayerEvents();
   renderMultiplayerEntryButton();
   startMatch();
+  // 先弹出身份验证 / 联机大厅，避免未登录直接进入牌桌
+  openMultiplayerModal();
   restoreMultiplayerSession();
 }
 

@@ -7,6 +7,8 @@ import {
   sortCards,
   analyze,
   beats,
+  isMoveLegalForHand,
+  getIllegalMoveReason,
   moves,
   choose,
   coach,
@@ -75,6 +77,10 @@ describe('牌型识别 analyze() 与大小比较 beats()', () => {
       { type: analyze(cards('A♠', 'A♥', 'A♣')).type, high: analyze(cards('A♠', 'A♥', 'A♣')).high },
       { type: '三张', high: 14 }
     );
+    assert.deepEqual(
+      { type: analyze(cards('7♠', '7♥', '7♣', '9♠')).type, high: analyze(cards('7♠', '7♥', '7♣', '9♠')).high },
+      { type: '三带一', high: 7 }
+    );
     // 三带二（带对子 / 带两张散牌含2）
     const tPair = analyze(cards('K♠', 'K♥', 'K♣', '4♠', '4♥'));
     assert.equal(tPair.type, '三带二');
@@ -111,7 +117,6 @@ describe('牌型识别 analyze() 与大小比较 beats()', () => {
     assert.equal(analyze(cards('A♠', '2♠', '3♠', '4♠', '5♠')), null); // A2345非法
     assert.equal(analyze(cards('3♠', '3♥', '5♠', '5♥')), null); // 不连续对子
     assert.equal(analyze(cards('7♠', '7♥', '7♣', '7♦', '9♠')), null); // 四带一非法
-    assert.equal(analyze(cards('7♠', '7♥', '7♣', '9♠')), null); // 三带一非法
     assert.equal(analyze([fullDeckMap.get('8♠'), fullDeckMap.get('8♠')]), null); // 重复牌ID
   });
 
@@ -157,7 +162,8 @@ describe('moves() 穷举合法性与完备性', () => {
     const types = new Set(all.map(m => m.type));
     assert.ok(types.has('单张'));
     assert.ok(types.has('对子'));
-    assert.ok(types.has('三张'));
+    assert.ok(!types.has('三张'));
+    assert.ok(!types.has('三带一'));
     assert.ok(types.has('三带二'));
     assert.ok(types.has('顺子'));
     assert.ok(types.has('连对'));
@@ -399,5 +405,94 @@ describe('完整单局与整场对局模拟', () => {
     assert.deepEqual(lastResult.leaders, [2]);
     assert.equal(leader, 0);
     assert.equal(winnersSeen.size, 3);
+  });
+});
+
+describe('三张收尾规则（三不带 / 三带一 / 三带二）', () => {
+  it('领出且仅剩3张允许三不带，仅剩4张允许三带一', () => {
+    const h3 = cards('9♠', '9♥', '9♣');
+    const m3 = moves(h3, null);
+    assert.ok(m3.some(m => m.type === '三张' && m.high === 9));
+    assert.equal(isMoveLegalForHand(analyze(h3), h3, null), true);
+
+    const h4 = cards('9♠', '9♥', '9♣', '3♦');
+    const m4 = moves(h4, null);
+    assert.ok(m4.some(m => m.type === '三带一' && m.high === 9));
+    assert.ok(!m4.some(m => m.type === '三张'));
+    assert.equal(isMoveLegalForHand(analyze(h4), h4, null), true);
+  });
+
+  it('手牌 >= 5 张或跟牌阶段严禁三不带与三带一', () => {
+    const h5 = cards('9♠', '9♥', '9♣', '3♦', '4♠');
+    const m5 = moves(h5, null);
+    assert.ok(!m5.some(m => m.type === '三张' || m.type === '三带一'));
+    assert.equal(isMoveLegalForHand(analyze(cards('9♠', '9♥', '9♣')), h5, null), false);
+    assert.equal(isMoveLegalForHand(analyze(cards('9♠', '9♥', '9♣', '3♦')), h5, null), false);
+    assert.ok(getIllegalMoveReason(analyze(cards('9♠', '9♥', '9♣')), h5, null).includes('三带二'));
+    assert.ok(getIllegalMoveReason(analyze(cards('9♠', '9♥', '9♣', '3♦')), h5, null).includes('三带二'));
+
+    const prevTriple2 = analyze(cards('6♠', '6♥', '6♣', '3♠', '4♦'));
+    assert.equal(isMoveLegalForHand(analyze(cards('9♠', '9♥', '9♣')), cards('9♠', '9♥', '9♣'), prevTriple2), false);
+    assert.equal(isMoveLegalForHand(analyze(cards('9♠', '9♥', '9♣', '3♦')), cards('9♠', '9♥', '9♣', '3♦'), prevTriple2), false);
+    assert.equal(moves(cards('9♠', '9♥', '9♣', '3♦'), prevTriple2).length, 0);
+  });
+});
+
+describe('作弊 AI（level 3）合规最优点数博弈策略', () => {
+  it('持有绝对最大炸弹且必胜时，优先先炸赚 +20 分再收尾', () => {
+    const myHand = cards('K♠', 'K♥', 'K♣', 'K♦', '3♠');
+    const nextHand = cards('5♠', '6♠', '7♠', '8♠', '9♠');
+    const prevHand = cards('10♠', 'J♠', 'Q♠', 'A♠', '2♠');
+    const chosen = choose(myHand, null, 3, [5, 5], {
+      oppHands: [nextHand, prevHand],
+      scores: [500, 500, 500],
+    });
+    assert.equal(chosen.type, '炸弹');
+    assert.equal(chosen.high, 13);
+  });
+
+  it('对手持有更大炸弹时避免贸然出小炸弹送分', () => {
+    const myHand = cards('4♠', '4♥', '4♣', '4♦', '6♠', '6♥', '8♠', '9♠');
+    const nextHand = cards('K♠', 'K♥', 'K♣', 'K♦', '10♠', 'J♠', 'Q♠');
+    const prevHand = cards('7♠', '7♥', 'A♠', 'A♥', '2♠', '3♠');
+    const chosen = choose(myHand, null, 3, [7, 6], {
+      oppHands: [nextHand, prevHand],
+      scores: [500, 500, 500],
+    });
+    assert.notEqual(chosen.type, '炸弹');
+  });
+
+  it('200 局含 level 3 AI 对战全部合法完赛且性能达标', () => {
+    const t0 = Date.now();
+    for (let i = 0; i < 200; i++) {
+      const hands = deal(i % 3);
+      let scores = [500, 500, 500];
+      let turn = i % 3;
+      let prev = null;
+      let passes = 0;
+      let steps = 0;
+      while (steps++ < 300) {
+        const nextIdx = (turn + 1) % 3;
+        const prevIdx = (turn + 2) % 3;
+        const m = choose(hands[turn], prev, 3, [hands[nextIdx].length, hands[prevIdx].length], {
+          oppHands: [hands[nextIdx], hands[prevIdx]],
+          scores: [scores[turn], scores[nextIdx], scores[prevIdx]],
+        });
+        if (m) {
+          assert.ok(isMoveLegalForHand(m, hands[turn], prev));
+          const drop = new Set(m.cards.map(c => c.id));
+          hands[turn] = hands[turn].filter(c => !drop.has(c.id));
+          prev = m;
+          passes = 0;
+          if (hands[turn].length === 0) break;
+        } else {
+          passes++;
+          if (passes === 2) { prev = null; passes = 0; }
+        }
+        turn = (turn + 1) % 3;
+      }
+      assert.ok(steps < 300);
+    }
+    assert.ok(Date.now() - t0 < 15000, '200 局模拟耗时过长');
   });
 });

@@ -126,12 +126,9 @@ export function createMultiplayerServer({
         return sendJson(res, 200, result);
       }
 
-      // Auth: Register
+      // Auth: Register (已关闭注册)
       if (req.method === 'POST' && pathname === '/api/auth/register') {
-        const body = await readJsonBody(req, 64 * 1024);
-        const result = db.register(body);
-        if (result.error) return sendJson(res, 400, { error: result.error });
-        return sendJson(res, 201, result);
+        return sendJson(res, 403, { error: '当前仅支持已有账号登录，已关闭注册' });
       }
 
       // Auth: Me
@@ -142,7 +139,7 @@ export function createMultiplayerServer({
         return sendJson(res, 200, { user });
       }
 
-      // Auth: Logout
+      // Auth: Logout（若在对局中，room.leaveSeat 会将其转为电脑接管而非中断牌局）
       if (req.method === 'POST' && pathname === '/api/auth/logout') {
         const token = getBearerToken(req);
         const user = db.getUserByToken(token);
@@ -151,6 +148,22 @@ export function createMultiplayerServer({
         }
         db.logout(token);
         return sendJson(res, 200, { ok: true });
+      }
+
+      // Profile: Update nickname & gender
+      if ((req.method === 'PUT' || req.method === 'POST') && pathname === '/api/profile') {
+        const token = getBearerToken(req);
+        const user = db.getUserByToken(token);
+        if (!user) return sendJson(res, 401, { error: '请先登录后再修改资料' });
+
+        const body = await readJsonBody(req, 64 * 1024);
+        const result = db.updateUserProfile(user.id, {
+          nickname: body.nickname,
+          gender: body.gender,
+        });
+        if (result.error) return sendJson(res, 400, { error: result.error });
+        room.syncUserProfile(result.user);
+        return sendJson(res, 200, { user: result.user });
       }
 
       // Avatar upload (JSON with dataUrl)
@@ -275,6 +288,19 @@ export function createMultiplayerServer({
             break;
           case 'start':
             res = room.startGame(latestUser.id);
+            break;
+          case 'start_spectator':
+            res = room.startSpectatorGame(latestUser.id, {
+              botDifficulties: msg.botDifficulties,
+              watchSeat: msg.watchSeat,
+              botSpeedMs: msg.botSpeedMs,
+            });
+            break;
+          case 'watch_seat':
+            res = room.setWatchSeat(latestUser.id, msg.seatIndex);
+            break;
+          case 'set_bot_speed':
+            res = room.setBotSpeed(msg.botSpeedMs);
             break;
           case 'play':
             res = room.play(latestUser.id, msg.cardIds);

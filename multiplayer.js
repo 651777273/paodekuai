@@ -73,6 +73,20 @@ export async function apiLogout() {
   saveToken('');
 }
 
+export async function apiUpdateProfile({ nickname, gender }) {
+  return apiRequest('/api/profile', {
+    method: 'PUT',
+    body: JSON.stringify({ nickname, gender }),
+  });
+}
+
+export async function apiUploadAvatarDataUrl(dataUrl) {
+  return apiRequest('/api/avatar', {
+    method: 'POST',
+    body: JSON.stringify({ dataUrl }),
+  });
+}
+
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -264,6 +278,23 @@ export class MultiplayerClient {
 
   startGame() {
     return this._send({ type: 'start' });
+  }
+
+  startSpectator({ botDifficulties, watchSeat, botSpeedMs } = {}) {
+    return this._send({
+      type: 'start_spectator',
+      botDifficulties,
+      watchSeat,
+      botSpeedMs,
+    });
+  }
+
+  setWatchSeat(seatIndex) {
+    return this._send({ type: 'watch_seat', seatIndex: Number(seatIndex) });
+  }
+
+  setBotSpeed(botSpeedMs) {
+    return this._send({ type: 'set_bot_speed', botSpeedMs: Number(botSpeedMs) });
   }
 
   play(cardIds) {

@@ -63,6 +63,7 @@
               <option value="0">简单</option>
               <option value="1" selected>中等</option>
               <option value="2">困难</option>
+              <option value="3">作弊</option>
             </select>
             <svg class="diff-caret" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -141,7 +142,7 @@
                 <div class="avatar-frame" id="avatar-2"></div>
                 <div class="seat-meta">
                   <div class="seat-name-row">
-                    <span class="seat-name" id="name-2">陆沉舟</span>
+                    <span class="seat-name" id="name-2">白鹭算师</span>
                     <span class="seat-role">上家</span>
                     <span class="turn-tag" id="turn-tag-2" hidden>出牌中</span>
                   </div>
@@ -151,18 +152,18 @@
                   </div>
                 </div>
               </div>
-              <div class="opp-hand opp-hand-left" id="opp-hand-2" aria-label="陆沉舟手牌"></div>
+              <div class="opp-hand opp-hand-left" id="opp-hand-2" aria-label="白鹭算师手牌"></div>
             </article>
 
             <article class="seat seat-opp seat-right" id="seat-1" data-seat="1">
-              <div class="opp-hand opp-hand-right" id="opp-hand-1" aria-label="苏清澜手牌"></div>
+              <div class="opp-hand opp-hand-right" id="opp-hand-1" aria-label="墨棋先生手牌"></div>
               <div class="seat-profile">
                 <div class="avatar-frame" id="avatar-1"></div>
                 <div class="seat-meta">
                   <div class="seat-name-row">
                     <span class="turn-tag" id="turn-tag-1" hidden>出牌中</span>
                     <span class="seat-role">下家</span>
-                    <span class="seat-name" id="name-1">苏清澜</span>
+                    <span class="seat-name" id="name-1">墨棋先生</span>
                   </div>
                   <div class="seat-stats">
                     <span class="count-chip" id="count-1">16张</span>
@@ -177,9 +178,9 @@
             <div id="turn-banner" class="turn-banner" role="status" aria-live="polite"></div>
 
             <div class="trick-grid">
-              <div class="play-slot play-slot-left" id="play-slot-2" aria-label="陆沉舟出牌"></div>
+              <div class="play-slot play-slot-left" id="play-slot-2" aria-label="白鹭算师出牌"></div>
               <div class="play-slot play-slot-center" id="play-slot-0" aria-label="我的出牌"></div>
-              <div class="play-slot play-slot-right" id="play-slot-1" aria-label="苏清澜出牌"></div>
+              <div class="play-slot play-slot-right" id="play-slot-1" aria-label="墨棋先生出牌"></div>
             </div>
 
             <aside id="coach-panel" class="coach-panel" aria-label="动态战术建议" hidden>
@@ -245,6 +246,26 @@
                 </div>
               </div>
 
+              <div id="spectator-bar" class="spectator-bar" aria-label="观战学习控制条" hidden>
+                <div id="spectator-tip" class="spectator-tip" aria-live="polite">观战学习模式</div>
+                <div class="spectator-controls-row">
+                  <div class="spec-watch-group" role="group" aria-label="切换观看视角">
+                    <span class="spec-label">观看视角</span>
+                    <button class="spec-seat-btn is-active" type="button" data-watch-seat="0">1号 · 墨棋先生</button>
+                    <button class="spec-seat-btn" type="button" data-watch-seat="1">2号 · 白鹭算师</button>
+                    <button class="spec-seat-btn" type="button" data-watch-seat="2">3号 · 玄机道长</button>
+                  </div>
+
+                  <label class="spec-speed-box" for="spec-live-speed">
+                    <span class="spec-label">出牌速度</span>
+                    <input id="spec-live-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
+                    <span id="spec-live-speed-val" class="spec-speed-val">1.5 秒</span>
+                  </label>
+
+                  <button id="btn-spec-return-lobby" class="act-btn act-secondary spec-return-btn" type="button">返回大厅</button>
+                </div>
+              </div>
+
               <div class="controls-spacer" aria-hidden="true"></div>
             </div>
 
@@ -256,6 +277,19 @@
 
         <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
       </main>
+
+      <div id="deal-stage" class="deal-stage" aria-live="polite" hidden>
+        <div class="deal-stage-center">
+          <div id="deal-deck" class="deal-deck" aria-hidden="true">
+            <span class="deal-deck-card is-layer-3"></span>
+            <span class="deal-deck-card is-layer-2"></span>
+            <span class="deal-deck-card is-layer-1"></span>
+            <span id="deal-deck-count" class="deal-deck-count">48</span>
+          </div>
+          <div id="deal-progress" class="deal-progress">准备发牌…</div>
+        </div>
+        <div id="deal-fly-layer" class="deal-fly-layer" aria-hidden="true"></div>
+      </div>
 
       <div id="modal-backdrop" class="modal-backdrop" hidden>
         <div id="modal-rules" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rules-title" hidden>
@@ -275,7 +309,7 @@
             <div class="rule-block">
               <h3>合法牌型与大小</h3>
               <ul>
-                <li><strong>基础牌型</strong>：单张、对子、三张、三带二（附带任意两张副牌，可不成对，只比较三张点数，AAA 最大）。</li>
+                <li><strong>基础牌型</strong>：单张、对子、三带二（附带任意两张副牌，可不成对，只比较三张点数，AAA 最大）。<strong>三张收尾限制</strong>：手牌 ≥ 5 张或跟牌阶段，三张同点必须带两张（三带二或合法飞机）；仅当有牌权领出且手牌恰好剩 3 张同点时可出「三不带」一手出完，恰好剩 4 张（三同点 + 1 单张）时可出「三带一」一手出完。</li>
                 <li><strong>顺牌</strong>：顺子（5 张及以上连续单牌）、连对（2 对及以上连续对子），均最大连至 A，不可含 2。</li>
                 <li><strong>飞机</strong>：2 个连续三张带 4 张（共 10 张）或 3 个连续三张带 6 张（共 15 张）；机身 3~A 不可含 2，副牌任意（可成对、可散、可含 2，不可用机身点数补副牌），多种解读取最高合法机身，仅同长度比机身最高点，炸弹可压。</li>
                 <li><strong>炸弹</strong>：仅四张同点 3~K（3333 最小，KKKK 为全游戏最大牌），可压制所有非炸弹（含单张 2），炸弹仅能由更大的炸弹压制。</li>
@@ -351,10 +385,10 @@
         <div id="modal-multiplayer" class="modal-card modal-mp" role="dialog" aria-modal="true" aria-labelledby="mp-title" hidden>
           <div class="modal-header">
             <div class="mp-heading">
-              <h2 id="mp-title" class="modal-title">多人联机 · 好友牌桌</h2>
+              <h2 id="mp-title" class="modal-title">多人联机 · 身份验证</h2>
               <span id="mp-conn-pill" class="mp-conn-pill" hidden>未连接</span>
             </div>
-            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+            <button id="btn-mp-close" class="modal-close" type="button" data-close-modal aria-label="关闭" hidden>
               <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
                 <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               </svg>
@@ -363,11 +397,6 @@
 
           <div class="modal-body mp-body">
             <div id="mp-auth-view" class="mp-auth-view">
-              <div class="mp-auth-tabs" role="tablist" aria-label="账号方式">
-                <button class="mp-auth-tab is-active" type="button" role="tab" aria-selected="true" data-auth-tab="login">手机号登录</button>
-                <button class="mp-auth-tab" type="button" role="tab" aria-selected="false" data-auth-tab="register">注册新账号</button>
-              </div>
-
               <div id="mp-auth-error" class="mp-auth-error" role="alert" hidden></div>
 
               <form id="mp-login-form" class="mp-form" novalidate>
@@ -382,77 +411,142 @@
                 <button id="btn-mp-login-submit" class="act-btn act-primary mp-submit-btn" type="submit">登录进入大厅</button>
               </form>
 
-              <form id="mp-register-form" class="mp-form" novalidate hidden>
-                <label class="mp-field">
-                  <span class="mp-field-label">手机号码</span>
-                  <input id="mp-reg-phone" class="mp-input" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号码" required />
-                </label>
-                <div class="mp-field-row">
-                  <label class="mp-field">
-                    <span class="mp-field-label">昵称</span>
-                    <input id="mp-reg-nickname" class="mp-input" type="text" maxlength="12" placeholder="如：王哥" required />
-                  </label>
-                  <div class="mp-field mp-field-gender">
-                    <span class="mp-field-label">性别</span>
-                    <div class="mp-gender-group">
-                      <label class="mp-gender-opt"><input type="radio" name="reg-gender" value="男" checked /><span>男</span></label>
-                      <label class="mp-gender-opt"><input type="radio" name="reg-gender" value="女" /><span>女</span></label>
-                    </div>
-                  </div>
-                </div>
-                <label class="mp-field">
-                  <span class="mp-field-label">设置密码</span>
-                  <input id="mp-reg-password" class="mp-input" type="password" autocomplete="new-password" placeholder="4-32 位密码" required />
-                </label>
-                <button id="btn-mp-reg-submit" class="act-btn act-primary mp-submit-btn" type="submit">注册并进入大厅</button>
-              </form>
-
-              <p class="mp-auth-note">一桌最多 3 名玩家，2 名玩家入座点击开始将自动补入 1 名电脑对手。</p>
+              <p class="mp-auth-note">请使用已有账号手机号与密码登录；进入大厅后可加入牌桌等待好友，或直接点击「开始玩」（自动补电脑）。</p>
             </div>
 
             <div id="mp-lobby-view" class="mp-lobby-view" hidden>
               <div class="mp-profile-card">
-                <div class="mp-profile-left">
-                  <div id="mp-profile-avatar" class="mp-profile-avatar"></div>
-                  <div class="mp-profile-info">
-                    <div class="mp-profile-name-row">
-                      <strong id="mp-profile-name"></strong>
-                      <span id="mp-profile-gender" class="mp-gender-pill"></span>
+                <div class="mp-profile-top">
+                  <div class="mp-profile-left">
+                    <div id="mp-profile-avatar" class="mp-profile-avatar"></div>
+                    <div class="mp-profile-info">
+                      <div class="mp-profile-name-row">
+                        <strong id="mp-profile-name"></strong>
+                        <span id="mp-profile-gender" class="mp-gender-pill"></span>
+                      </div>
+                      <div id="mp-profile-phone" class="mp-profile-sub"></div>
+                      <div id="mp-profile-stats" class="mp-profile-stats"></div>
                     </div>
-                    <div id="mp-profile-phone" class="mp-profile-sub"></div>
-                    <div id="mp-profile-stats" class="mp-profile-stats"></div>
+                  </div>
+                  <div class="mp-profile-actions">
+                    <button id="btn-mp-gen-avatar" class="pill-btn mp-gen-btn" type="button">生成虚拟人物</button>
+                    <label class="pill-btn mp-upload-btn" for="mp-avatar-input">上传头像</label>
+                    <input id="mp-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+                    <button id="btn-mp-logout" class="pill-btn mp-logout-btn" type="button">退出登录</button>
                   </div>
                 </div>
-                <div class="mp-profile-actions">
-                  <label class="pill-btn mp-upload-btn" for="mp-avatar-input">上传头像</label>
-                  <input id="mp-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
-                  <button id="btn-mp-logout" class="pill-btn mp-logout-btn" type="button">退出登录</button>
-                </div>
+
+                <form id="mp-profile-form" class="mp-profile-edit" novalidate>
+                  <label class="mp-inline-field">
+                    <span>昵称</span>
+                    <input id="mp-edit-nickname" class="mp-input mp-input-sm" type="text" maxlength="12" placeholder="输入昵称" required />
+                  </label>
+                  <div class="mp-inline-field">
+                    <span>性别</span>
+                    <div class="mp-gender-group mp-gender-sm">
+                      <label class="mp-gender-opt"><input type="radio" name="edit-gender" value="男" checked /><span>男</span></label>
+                      <label class="mp-gender-opt"><input type="radio" name="edit-gender" value="女" /><span>女</span></label>
+                    </div>
+                  </div>
+                  <button id="btn-mp-save-profile" class="pill-btn mp-save-btn" type="submit">保存资料</button>
+                </form>
               </div>
 
               <div class="mp-table-section">
                 <div class="mp-table-head">
-                  <h3>三人联机牌桌</h3>
+                  <h3>三人联机牌桌 · 选择空座加入</h3>
                   <label class="mp-diff-box" for="mp-diff-select">
                     <span>补位电脑难度</span>
                     <select id="mp-diff-select" class="mp-diff-select">
                       <option value="0">简单</option>
                       <option value="1" selected>中等</option>
                       <option value="2">困难</option>
+                      <option value="3">作弊</option>
                     </select>
                   </label>
                 </div>
                 <div id="mp-seats-grid" class="mp-seats-grid"></div>
                 <p id="mp-lobby-hint" class="mp-lobby-hint"></p>
               </div>
+
+              <div id="mp-spectator-section" class="mp-spectator-section">
+                <div class="mp-spec-head">
+                  <div>
+                    <h3>3 电脑对战 · 观战学习</h3>
+                    <p class="mp-spec-sub">自定义三位电脑强度与出牌节奏，以明牌主视角近距离观察学习博弈思路</p>
+                  </div>
+                </div>
+
+                <div class="mp-spec-bots-grid">
+                  <div class="mp-spec-bot-card">
+                    <div class="mp-spec-bot-title">1 号座 · 墨棋先生</div>
+                    <label class="mp-spec-diff-row" for="mp-spec-diff-0">
+                      <span>强度</span>
+                      <select id="mp-spec-diff-0" class="mp-diff-select">
+                        <option value="0">简单</option>
+                        <option value="1" selected>中等</option>
+                        <option value="2">困难</option>
+                        <option value="3">作弊</option>
+                      </select>
+                    </label>
+                    <label class="mp-spec-watch-opt">
+                      <input type="radio" name="spec-watch-seat" value="0" checked />
+                      <span>观看学习此方</span>
+                    </label>
+                  </div>
+
+                  <div class="mp-spec-bot-card">
+                    <div class="mp-spec-bot-title">2 号座 · 白鹭算师</div>
+                    <label class="mp-spec-diff-row" for="mp-spec-diff-1">
+                      <span>强度</span>
+                      <select id="mp-spec-diff-1" class="mp-diff-select">
+                        <option value="0">简单</option>
+                        <option value="1">中等</option>
+                        <option value="2" selected>困难</option>
+                        <option value="3">作弊</option>
+                      </select>
+                    </label>
+                    <label class="mp-spec-watch-opt">
+                      <input type="radio" name="spec-watch-seat" value="1" />
+                      <span>观看学习此方</span>
+                    </label>
+                  </div>
+
+                  <div class="mp-spec-bot-card">
+                    <div class="mp-spec-bot-title">3 号座 · 玄机道长</div>
+                    <label class="mp-spec-diff-row" for="mp-spec-diff-2">
+                      <span>强度</span>
+                      <select id="mp-spec-diff-2" class="mp-diff-select">
+                        <option value="0">简单</option>
+                        <option value="1">中等</option>
+                        <option value="2">困难</option>
+                        <option value="3" selected>作弊</option>
+                      </select>
+                    </label>
+                    <label class="mp-spec-watch-opt">
+                      <input type="radio" name="spec-watch-seat" value="2" />
+                      <span>观看学习此方</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="mp-spec-footer">
+                  <label class="mp-spec-speed-field" for="mp-spec-speed">
+                    <span>电脑出牌速度</span>
+                    <input id="mp-spec-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
+                    <strong id="mp-spec-speed-val" class="spec-speed-val">1.5 秒</strong>
+                  </label>
+                  <button id="btn-mp-start-spectator" class="act-btn act-primary" type="button">开启 3 电脑观战学习</button>
+                </div>
+              </div>
             </div>
           </div>
 
           <div id="mp-modal-footer" class="modal-footer" hidden>
-            <button id="btn-mp-offline" class="act-btn act-secondary" type="button">单机模式</button>
-            <button id="btn-mp-return-lobby" class="act-btn act-secondary" type="button" hidden>结束当前对局</button>
+            <button id="btn-mp-offline" class="act-btn act-secondary" type="button">单机练习</button>
+            <button id="btn-mp-return-lobby" class="act-btn act-secondary" type="button" hidden>退出牌局（电脑接管）</button>
             <button id="btn-mp-resume" class="act-btn act-primary" type="button" hidden>回到牌局</button>
-            <button id="btn-mp-start" class="act-btn act-primary" type="button">开始对局</button>
+            <button id="btn-mp-start" class="act-btn act-primary" type="button">开始玩</button>
           </div>
         </div>
       </div>

@@ -85,6 +85,9 @@ export function createDatabase(dbPath) {
   const updateAvatarStmt = db.prepare(`
     UPDATE users SET avatar_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `);
+  const updateProfileStmt = db.prepare(`
+    UPDATE users SET nickname = ?, gender = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+  `);
   const incPlayedStmt = db.prepare(`
     UPDATE users SET games_played = games_played + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?
   `);
@@ -165,6 +168,18 @@ export function createDatabase(dbPath) {
     updateUserAvatar(userId, avatarUrl) {
       updateAvatarStmt.run(String(avatarUrl || ''), userId);
       return toPublicUser(findByIdStmt.get(userId));
+    },
+
+    updateUserProfile(userId, { nickname, gender }) {
+      const current = findByIdStmt.get(userId);
+      if (!current) return { error: '用户不存在' };
+      const cleanName = nickname !== undefined ? String(nickname).trim() : current.nickname;
+      const cleanGender = gender === '女' ? '女' : gender === '男' ? '男' : current.gender;
+      if (cleanName.length < 1 || cleanName.length > 12) {
+        return { error: '昵称长度需在 1 至 12 个字符之间' };
+      }
+      updateProfileStmt.run(cleanName, cleanGender, userId);
+      return { user: toPublicUser(findByIdStmt.get(userId)) };
     },
 
     recordMatchResult(participantUserIds, winnerUserIds) {

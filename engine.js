@@ -137,7 +137,11 @@ export function analyze(cards) {
     return distinct === 1 ? { cards: sorted, type: '三张', high: ranksDesc[0] } : null;
   }
   if (n === 4) {
-    if (distinct === 1 && ranksDesc[0] >= 3 && ranksDesc[0] <= 13) return { cards: sorted, type: '炸弹', high: ranksDesc[0] };
+    // 1) 4张同点炸弹（仅 3~K）
+    if (distinct === 1 && ranksDesc[0] >= 3 && ranksDesc[0] <= 13) {
+      return { cards: sorted, type: '炸弹', high: ranksDesc[0] };
+    }
+    // 2) 2+2 连对
     if (
       distinct === 2 &&
       ranksDesc[0] <= 14 &&
@@ -146,6 +150,21 @@ export function analyze(cards) {
       byRank.get(ranksDesc[1]).length === 2
     ) {
       return { cards: sorted, type: '连对', high: ranksDesc[0] };
+    }
+    // 3) 三带一（3同点 + 1单张，已排除炸弹与连对）
+    if (distinct === 2) {
+      let tripleRank = null;
+      for (const r of ranksDesc) {
+        if (byRank.get(r).length === 3) {
+          tripleRank = r;
+          break;
+        }
+      }
+      if (tripleRank !== null) {
+        const triple = byRank.get(tripleRank);
+        const kicker = sorted.filter(c => c.r !== tripleRank);
+        return { cards: [...triple, ...kicker], type: '三带一', high: tripleRank };
+      }
     }
     return null;
   }
@@ -199,6 +218,39 @@ export function beats(move, prev) {
     move.cards.length === prev.cards.length &&
     move.high > prev.high
   );
+}
+
+export function getIllegalMoveReason(move, hand, prev = null) {
+  if (!move || !Array.isArray(move.cards) || move.cards.length === 0) {
+    return '所选牌不是合法牌型';
+  }
+  if (!Array.isArray(hand) || hand.length === 0) {
+    return '当前手牌为空';
+  }
+  if (move.type === '三张') {
+    if (prev) {
+      return '跟牌阶段不允许出三不带，三张必须带两张（三带二）';
+    }
+    if (hand.length !== 3) {
+      return '仅剩3张且领出时才可出三不带，当前必须出三带二';
+    }
+  }
+  if (move.type === '三带一') {
+    if (prev) {
+      return '跟牌阶段不允许出三带一，三张必须带两张（三带二）';
+    }
+    if (hand.length !== 4) {
+      return '仅剩4张且领出时才可出三带一，当前必须出三带二';
+    }
+  }
+  if (prev && !beats(move, prev)) {
+    return '所选牌压不过当前桌面牌';
+  }
+  return '';
+}
+
+export function isMoveLegalForHand(move, hand, prev = null) {
+  return getIllegalMoveReason(move, hand, prev) === '';
 }
 
 function collectRuns(validRanks, minLen, exactLen, minHigh, byRank, takeCount, type) {
@@ -277,9 +329,21 @@ export function moves(hand, prev = null) {
         out.push({ cards: byRank.get(r).slice(0, 2), type: '对子', high: r });
       }
     }
-    for (const r of ranksAsc) {
-      if (byRank.get(r).length >= 3) {
-        out.push({ cards: byRank.get(r).slice(0, 3), type: '三张', high: r });
+    // 严格遵守三张收尾规则：仅手牌 === 3 时允许三不带，仅手牌 === 4 时允许三带一
+    if (hand.length === 3 && ranksAsc.length === 1) {
+      const r = ranksAsc[0];
+      out.push({ cards: byRank.get(r).slice(0, 3), type: '三张', high: r });
+    } else if (hand.length === 4 && ranksAsc.length === 2) {
+      for (const r of ranksAsc) {
+        if (byRank.get(r).length === 3) {
+          const kickerRank = ranksAsc.find(x => x !== r);
+          out.push({
+            cards: [...byRank.get(r).slice(0, 3), byRank.get(kickerRank)[0]],
+            type: '三带一',
+            high: r
+          });
+          break;
+        }
       }
     }
     out.push(...collectThreeWithTwo(byRank, ranksAsc, 0));
@@ -297,6 +361,7 @@ export function moves(hand, prev = null) {
     return out;
   }
 
+  // 跟牌阶段严禁出「三张」或「三带一」
   if (prev.type === '单张') {
     for (const r of ranksAsc) {
       if (r > prev.high) out.push({ cards: [byRank.get(r)[0]], type: '单张', high: r });
@@ -305,12 +370,6 @@ export function moves(hand, prev = null) {
     for (const r of ranksAsc) {
       if (r > prev.high && byRank.get(r).length >= 2) {
         out.push({ cards: byRank.get(r).slice(0, 2), type: '对子', high: r });
-      }
-    }
-  } else if (prev.type === '三张') {
-    for (const r of ranksAsc) {
-      if (r > prev.high && byRank.get(r).length >= 3) {
-        out.push({ cards: byRank.get(r).slice(0, 3), type: '三张', high: r });
       }
     }
   } else if (prev.type === '三带二') {
@@ -334,8 +393,6 @@ function removeCards(hand, played) {
   return hand.filter(c => !drop.has(c.id));
 }
 
-// 仅用于AI评估的高控牌启发式（并非绝对无敌）：
-// 炸弹中只有四个K（high === 13）绝对无敌；其余炸弹(3..Q)、单2及A顶对子/连对/顺子/三带二仅为强控制牌，仍可能被(更大)炸弹压制。
 function isUnbeatable(move) {
   if (!move) return false;
   if (move.type === '炸弹') return move.high >= 3 && move.high <= 13;
@@ -410,7 +467,7 @@ function evaluateHand(cards) {
     return { turns: 0, score: 1200, bombs: 0, singleMove: true };
   }
   const single = analyze(cards);
-  if (single) {
+  if (single && isMoveLegalForHand(single, cards, null)) {
     const bonus = single.type === '炸弹' ? 90 : isUnbeatable(single) ? 45 : 0;
     return {
       turns: 1,
@@ -513,7 +570,7 @@ function chooseEasy(hand, prev, legal) {
   const nonBombs = legal.filter(m => m.type !== '炸弹');
   if (!prev) {
     const pool = nonBombs.length > 0 ? nonBombs : legal;
-    const simple = pool.filter(m => m.type === '单张' || m.type === '对子' || m.type === '三张');
+    const simple = pool.filter(m => m.type === '单张' || m.type === '对子' || m.type === '三张' || m.type === '三带一');
     const pickFrom = simple.length > 0 && Math.random() < 0.72 ? simple : pool;
     const idx = Math.floor(Math.random() * Math.min(pickFrom.length, 6));
     return pickFrom[idx];
@@ -587,7 +644,6 @@ function chooseHard(hand, prev, legal, remaining) {
     const remEval = evaluateHand(rem);
     let score = remEval.score;
 
-    // Guaranteed 2-turn finish: unbeatable control followed by 1 single legal move
     if (remEval.singleMove && isUnbeatable(m)) {
       score += m.type === '炸弹' ? 460 : 420;
     } else if (remEval.singleMove && m.high >= 13 && m.type !== '单张') {
@@ -595,30 +651,24 @@ function chooseHard(hand, prev, legal, remaining) {
     }
 
     if (!prev) {
-      // Never waste a bomb on lead when >= 2 non-bomb turns remain
       if (m.type === '炸弹' && !remEval.singleMove) {
         score -= 95;
       }
 
-      // Prefer shedding multi-card weak structures early on lead
       if (m.type === '顺子' || m.type === '连对' || m.type === '三带二' || m.type === '飞机') {
         score += 12 + m.cards.length * 1.5;
       }
-      // Slight preference to lead lower cards first unless blocking or setting up finish
       if (!(remEval.singleMove && isUnbeatable(m))) {
         score -= m.high * 1.8;
       }
 
-      // Interception: next player at 1 card
       if (nextCount === 1 && m.type === '单张' && !(remEval.singleMove && isUnbeatable(m))) {
         score += hasNonSingleLead ? -95 : m.high * 6;
       }
-      // Caution: next player at 2 cards
       if (nextCount === 2 && m.type === '对子' && !isUnbeatable(m) && m.high <= 11) {
         score -= 36;
       }
     } else {
-      // Following an opponent's trick
       const splitCost = (remEval.turns - baseEval.turns);
       if (splitCost > 0) score -= splitCost * 18;
 
@@ -633,13 +683,11 @@ function chooseHard(hand, prev, legal, remaining) {
           score -= 55;
         }
       } else {
-        // Blocking next player on singles/pairs
         if (prev.type === '单张' && nextCount === 1) {
           score += m.high * 7 + 40;
         } else if (prev.type === '对子' && nextCount === 2) {
           score += m.high * 4 + 25;
         } else {
-          // Normally win trick with minimal card expense
           score -= m.high * 1.5;
         }
       }
@@ -656,7 +704,694 @@ function chooseHard(hand, prev, legal, remaining) {
   return bestMove || legal[0];
 }
 
-export function choose(hand, prev = null, level = 1, remaining = [16, 16]) {
+// ===== 点数结算与作弊 AI（合规最优点数博弈策略） =====
+
+function calcTierLoss(count) {
+  const n = Math.max(0, count);
+  if (n >= 16) return 30;
+  if (n >= 13) return 15;
+  if (n >= 8) return 10;
+  if (n >= 3) return 5;
+  return 0;
+}
+
+const BOMB_SCORE_PER_OPPONENT = 10;
+
+function transferScores(scores, winner, getRawLoss) {
+  const next = scores.slice();
+  const delta = [0, 0, 0];
+  let gained = 0;
+
+  for (let i = 0; i < 3; i++) {
+    if (i === winner) continue;
+    const rawLoss = getRawLoss(i);
+    const actualLoss = Math.min(Math.max(0, next[i]), rawLoss);
+    next[i] -= actualLoss;
+    delta[i] = actualLoss > 0 ? -actualLoss : 0;
+    gained += actualLoss;
+  }
+
+  next[winner] += gained;
+  delta[winner] = gained;
+
+  const over = next.some(s => s <= 0);
+  const top = Math.max(...next);
+  const leaders = [];
+  for (let i = 0; i < 3; i++) {
+    if (next[i] === top) leaders.push(i);
+  }
+
+  return { scores: next, delta, over, leaders };
+}
+
+export function settle(scores, counts, winner) {
+  return transferScores(scores, winner, i => calcTierLoss(counts[i]));
+}
+
+export function settleBomb(scores, winner) {
+  return transferScores(scores, winner, () => BOMB_SCORE_PER_OPPONENT);
+}
+
+function normalizeScores(rawScores) {
+  if (Array.isArray(rawScores) && rawScores.length >= 3) {
+    return [
+      Math.max(0, Number(rawScores[0]) || 0),
+      Math.max(0, Number(rawScores[1]) || 0),
+      Math.max(0, Number(rawScores[2]) || 0),
+    ];
+  }
+  return [500, 500, 500];
+}
+
+function getOppCounters(move, oppHand) {
+  if (!Array.isArray(oppHand) || oppHand.length === 0) return [];
+  return moves(oppHand, move);
+}
+
+function isTableUnbeatable(move, oppHands) {
+  for (const opp of oppHands) {
+    if (opp.length > 0 && getOppCounters(move, opp).length > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getMaxBombRank(cards) {
+  if (!Array.isArray(cards) || cards.length < 4) return 0;
+  const counts = new Int8Array(16);
+  for (const c of cards) counts[c.r]++;
+  for (let r = 13; r >= 3; r--) {
+    if (counts[r] === 4) return r;
+  }
+  return 0;
+}
+
+function isHighControlCardMove(move) {
+  if (!move) return false;
+  if (move.type === '单张') return move.high >= 14; // A 或 2
+  if (move.type === '对子') return move.high >= 13; // KK 或 AA
+  return false;
+}
+
+function applyBombForSeat(scores, winnerSeat) {
+  const res = settleBomb(scores, winnerSeat);
+  return { scores: res.scores, myDelta: res.delta[0], over: res.over };
+}
+
+function applyRoundWinForSeat(scores, counts, winnerSeat, lastMoveIsBomb = false) {
+  let curScores = scores;
+  let totalDelta = 0;
+  if (lastMoveIsBomb) {
+    const b = applyBombForSeat(curScores, winnerSeat);
+    curScores = b.scores;
+    totalDelta += b.myDelta;
+  }
+  const r = settle(curScores, counts, winnerSeat);
+  totalDelta += r.delta[0];
+  return { scores: r.scores, myDelta: totalDelta, over: r.over };
+}
+
+// 最优点数必胜链搜索：在节点预算内比较所有可行必胜链，返回净赢点数最高的首手
+function findBestWinningChain(hand, oppHands, scores, budget = { nodes: 0, maxNodes: 80 }) {
+  if (hand.length === 0) return { move: null, netPoints: 0, steps: 0 };
+  if (budget.nodes >= budget.maxNodes) return null;
+  budget.nodes += 1;
+
+  const oppCounts = [0, oppHands[0].length, oppHands[1].length];
+  const allMoves = moves(hand, null);
+  let best = null;
+
+  const directWins = allMoves.filter(m => m.cards.length === hand.length);
+  for (const w of directWins) {
+    const res = applyRoundWinForSeat(scores, oppCounts, 0, w.type === '炸弹');
+    if (!best || res.myDelta > best.netPoints || (res.myDelta === best.netPoints && 1 < best.steps)) {
+      best = { move: w, netPoints: res.myDelta, steps: 1 };
+    }
+  }
+
+  const hasBombInHand = allMoves.some(m => m.type === '炸弹');
+  if (best && !hasBombInHand) return best;
+
+  const candidates = pruneCandidates(hand, allMoves);
+  const unbeatable = candidates.filter(m => m.cards.length < hand.length && isTableUnbeatable(m, oppHands));
+  if (unbeatable.length === 0) return best;
+
+  unbeatable.sort((a, b) => {
+    const bombDiff = (b.type === '炸弹' ? 1 : 0) - (a.type === '炸弹' ? 1 : 0);
+    if (bombDiff !== 0) return bombDiff;
+    return b.cards.length - a.cards.length || b.high - a.high;
+  });
+
+  for (const m of unbeatable.slice(0, 6)) {
+    if (budget.nodes >= budget.maxNodes) break;
+    const rem = removeCards(hand, m.cards);
+    let nextScores = scores;
+    let stepDelta = 0;
+
+    if (m.type === '炸弹') {
+      const b = applyBombForSeat(scores, 0);
+      nextScores = b.scores;
+      stepDelta = b.myDelta;
+      if (b.over) {
+        if (!best || stepDelta > best.netPoints) {
+          best = { move: m, netPoints: stepDelta, steps: 1 };
+        }
+        continue;
+      }
+    }
+
+    const sub = findBestWinningChain(rem, oppHands, nextScores, budget);
+    if (sub) {
+      const total = stepDelta + sub.netPoints;
+      const steps = 1 + sub.steps;
+      if (!best || total > best.netPoints || (total === best.netPoints && steps < best.steps)) {
+        best = { move: m, netPoints: total, steps };
+      }
+    }
+  }
+
+  return best;
+}
+
+// 快速检测对手是否已持有必胜链（用于逆风保分止损判定）
+function hasQuickWinningChain(hand, oppHands, budget = { nodes: 0, maxNodes: 20 }) {
+  if (hand.length === 0) return true;
+  if (budget.nodes >= budget.maxNodes) return false;
+  budget.nodes += 1;
+
+  const allMoves = moves(hand, null);
+  if (allMoves.some(m => m.cards.length === hand.length)) return true;
+
+  const candidates = pruneCandidates(hand, allMoves);
+  const unbeatable = candidates.filter(m => isTableUnbeatable(m, oppHands));
+  if (unbeatable.length === 0) return false;
+
+  unbeatable.sort((a, b) => b.cards.length - a.cards.length || b.high - a.high);
+  for (const m of unbeatable.slice(0, 3)) {
+    const rem = removeCards(hand, m.cards);
+    if (hasQuickWinningChain(rem, oppHands, budget)) return true;
+  }
+  return false;
+}
+
+function evalControlRetention(remHand, oppHands) {
+  if (remHand.length === 0) return 0;
+  let bonus = 0;
+  const remByRank = groupByRank(remHand);
+
+  let maxOppSingle = 0;
+  let maxOppPair = 0;
+  let maxOppBomb = 0;
+
+  for (const opp of oppHands) {
+    if (opp.length === 0) continue;
+    const oppByRank = groupByRank(opp);
+    for (const [r, arr] of oppByRank.entries()) {
+      if (r > maxOppSingle) maxOppSingle = r;
+      if (arr.length >= 2 && r > maxOppPair) maxOppPair = r;
+      if (arr.length === 4 && r > maxOppBomb) maxOppBomb = r;
+    }
+  }
+
+  let hasTopSingle = false;
+  let hasTopPair = false;
+  let hasTopBomb = false;
+
+  for (const [r, arr] of remByRank.entries()) {
+    if (r > maxOppSingle) hasTopSingle = true;
+    if (arr.length >= 2 && r > maxOppPair) hasTopPair = true;
+    if (arr.length === 4 && r > maxOppBomb) hasTopBomb = true;
+  }
+
+  if (maxOppSingle > 0 && hasTopSingle) bonus += 38;
+  if (maxOppPair > 0 && hasTopPair) bonus += 32;
+  if (hasTopBomb) bonus += maxOppBomb > 0 ? 64 : 44;
+
+  return bonus;
+}
+
+// 关键档位边界锁死加分（克制权重，绝不压过手牌结构与核心控牌保留）
+function getTierLockBonus(oppCount, oppScore) {
+  if (oppScore <= 0) return 0;
+  if (oppCount === 16) return Math.min(oppScore, 15) * 1.4; // 最多 +21
+  if (oppCount === 13) return Math.min(oppScore, 5) * 1.6;  // 最多 +8
+  if (oppCount === 8) return Math.min(oppScore, 5) * 1.4;   // 最多 +7
+  if (oppCount === 3) return Math.min(oppScore, 5) * 1.8;   // 最多 +9
+  return 0;
+}
+
+function moveKey(m) {
+  return `${m.type}:${m.high}:${m.cards.map(c => c.id).join(',')}`;
+}
+
+// 残局/全盘公平独立仿真：对单个候选招模拟三家独立求胜（对手按 chooseHard 独立应对，我方带轻量透视卡点），直接返回真实净赢点数
+function simulateEndgameMove(firstMove, hand, nextHand, prevHand, scores) {
+  const rem0 = removeCards(hand, firstMove.cards);
+  if (rem0.length === 0) {
+    return applyRoundWinForSeat(scores, [0, nextHand.length, prevHand.length], 0, firstMove.type === '炸弹').myDelta;
+  }
+
+  const simHands = [rem0, nextHand, prevHand];
+  let curScores = scores;
+  let accNet = 0;
+  let turn = 1;
+  let lastMove = firstMove;
+  let lastPlayer = 0;
+  let passes = 0;
+  let steps = 0;
+
+  while (steps++ < 56) {
+    const curHand = simHands[turn];
+    const nIdx = (turn + 1) % 3;
+    const pIdx = (turn + 2) % 3;
+    const legal = moves(curHand, lastMove);
+
+    if (legal.length === 0) {
+      passes += 1;
+      if (passes >= 2) {
+        if (lastMove && lastMove.type === '炸弹') {
+          const b = applyBombForSeat(curScores, lastPlayer);
+          curScores = b.scores;
+          accNet += b.myDelta;
+          if (b.over) return accNet;
+        }
+        turn = lastPlayer;
+        lastMove = null;
+        passes = 0;
+      } else {
+        turn = nIdx;
+      }
+      continue;
+    }
+
+    let picked = null;
+    if (turn === 0) {
+      const opp1 = simHands[1];
+      const opp2 = simHands[2];
+
+      // 1) 一手直接收尾（优先炸弹收尾赚 +20）
+      const winMoves = legal.filter(m => m.cards.length === curHand.length);
+      if (winMoves.length > 0) {
+        picked = winMoves.find(m => m.type === '炸弹') || winMoves[0];
+      }
+
+      // 2) 中后盘领出直接检测最优点数必胜链
+      if (!picked && !lastMove && curHand.length <= 10) {
+        const chain = findBestWinningChain(curHand, [opp1, opp2], curScores, { nodes: 0, maxNodes: 16 });
+        if (chain && chain.move) picked = chain.move;
+      }
+
+      // 3) 轻量透视卡点：下家报单时，跟单用“刚好 >= 下家单张”的最小单张，不浪费 2♠
+      if (!picked && lastMove && lastMove.type === '单张' && opp1.length === 1) {
+        const targetRank = opp1[0].r;
+        const exactBlocks = legal
+          .filter(m => m.type === '单张' && m.high >= targetRank)
+          .sort((a, b) => a.high - b.high);
+        if (exactBlocks.length > 0) {
+          picked = exactBlocks[0];
+        }
+      }
+
+      // 4) 领出时：若有不浪费高控牌、且对手完全管不起的多张结构牌，直接白嫖牌权
+      if (!picked && !lastMove && curHand.length >= 5) {
+        const freeStructs = legal.filter(
+          m =>
+            (m.type === '飞机' || m.type === '顺子' || m.type === '连对' || m.type === '三带二') &&
+            isTableUnbeatable(m, [opp1, opp2])
+        );
+        if (freeStructs.length > 0) {
+          freeStructs.sort((a, b) => b.cards.length - a.cards.length || a.high - b.high);
+          picked = freeStructs[0];
+        }
+      }
+
+      // 5) 默认走 chooseHard，但若对手剩牌 <= 4 且该招会送对手一手清空，尝试换一个不送赢的合法招
+      if (!picked) {
+        const hardPick = chooseHard(curHand, lastMove, legal, [opp1.length, opp2.length]);
+        const dangerOpp = opp1.length <= 4 || opp2.length <= 4;
+        if (dangerOpp && hardPick) {
+          const feedsWin = m =>
+            (opp1.length <= 4 && getOppCounters(m, opp1).some(c => c.cards.length === opp1.length)) ||
+            (opp2.length <= 4 && getOppCounters(m, opp2).some(c => c.cards.length === opp2.length));
+          if (feedsWin(hardPick)) {
+            const safe = legal.find(m => !feedsWin(m));
+            picked = safe || hardPick;
+          } else {
+            picked = hardPick;
+          }
+        } else {
+          picked = hardPick;
+        }
+      }
+    } else {
+      picked = chooseHard(curHand, lastMove, legal, [simHands[nIdx].length, simHands[pIdx].length]);
+    }
+
+    const nextRem = removeCards(curHand, picked.cards);
+    simHands[turn] = nextRem;
+
+    if (nextRem.length === 0) {
+      const counts = [simHands[0].length, simHands[1].length, simHands[2].length];
+      const fin = applyRoundWinForSeat(curScores, counts, turn, picked.type === '炸弹');
+      return accNet + fin.myDelta;
+    }
+
+    lastMove = picked;
+    lastPlayer = turn;
+    passes = 0;
+    turn = nIdx;
+  }
+
+  // 若步数上限未结束，按当前局势估算净点数
+  const winGain =
+    Math.min(curScores[1], calcTierLoss(simHands[1].length)) +
+    Math.min(curScores[2], calcTierLoss(simHands[2].length));
+  const loseCost = Math.min(curScores[0], calcTierLoss(simHands[0].length));
+  return accNet + (simHands[0].length <= Math.min(simHands[1].length, simHands[2].length) ? winGain * 0.5 : -loseCost * 0.5);
+}
+
+// 统一的中前期/全盘启发式打分（用于常规决策及仿真候选排序）
+function scoreCheatCandidate(m, ctx) {
+  const {
+    hand, prev, nextHand, prevHand, oppHands, scores,
+    myScore, nextScore, prevScore, nextCount, prevCount, minOpp,
+    nextEval, prevEval, baseEval, maxOppBomb, defensiveMode,
+    myCurrentTierLoss, nextSingleRank, prevSingleRank, hasNonSingleLead,
+  } = ctx;
+
+  const rem = removeCards(hand, m.cards);
+  const remEval = evaluateHand(rem);
+
+  const nextCounters = getOppCounters(m, nextHand);
+  const prevCounters = getOppCounters(m, prevHand);
+  const nextNonBombs = nextCounters.filter(c => c.type !== '炸弹');
+  const prevNonBombs = prevCounters.filter(c => c.type !== '炸弹');
+  const nextBombs = nextCounters.filter(c => c.type === '炸弹');
+  const prevBombs = prevCounters.filter(c => c.type === '炸弹');
+
+  const unbeatableAll = nextCounters.length === 0 && prevCounters.length === 0;
+  const unbeatableNoBomb = nextNonBombs.length === 0 && prevNonBombs.length === 0;
+  const isStruct = m.type === '飞机' || m.type === '顺子' || m.type === '连对' || m.type === '三带二';
+  const isHighCtrl = isHighControlCardMove(m);
+  const isEndgamePush = remEval.singleMove || remEval.turns <= 2;
+
+  let score = remEval.score + evalControlRetention(rem, oppHands);
+
+  // (1) 逆风保分止损：对手已听牌/必胜链时，优先压低自身剩牌跨过免扣/降档线
+  if (defensiveMode) {
+    const afterTierLoss = Math.min(myScore, calcTierLoss(rem.length));
+    const savedPts = myCurrentTierLoss - afterTierLoss;
+    score += savedPts * 18 + m.cards.length * 14;
+    if (rem.length <= 2) score += 120;
+  }
+
+  // (2) 严防送对手一手清空（最高优先级红线）
+  const nextCanInstantWin = nextCounters.some(c => c.cards.length === nextCount);
+  const prevCanInstantWin = prevCounters.some(c => c.cards.length === prevCount);
+  if (nextCanInstantWin) score -= 920;
+  if (prevCanInstantWin) score -= 800;
+
+  if (nextCounters.length > 0 && nextEval.turns <= 2 && nextCount <= 5) {
+    score -= 120;
+  }
+  if (prevCounters.length > 0 && prevEval.turns <= 2 && prevCount <= 5) {
+    score -= 85;
+  }
+
+  // (3) 报单精准卡点：看到下家精确点数，刚好 >= 即可锁死，不必浪费 2♠
+  if (nextCount === 1 && m.type === '单张') {
+    if (m.high >= nextSingleRank) {
+      score += 155 - (m.high - nextSingleRank) * 4;
+    } else {
+      score -= 760;
+    }
+  }
+  if (prevCount === 1 && m.type === '单张') {
+    if (m.high >= prevSingleRank) {
+      score += 80 - (m.high - prevSingleRank) * 2;
+    } else {
+      score -= 260;
+    }
+  }
+
+  if (!prev) {
+    // ===== 领出博弈策略 =====
+    if (m.type === '炸弹') {
+      const bombGain = applyBombForSeat(scores, 0).myDelta;
+      if (maxOppBomb > m.high) {
+        score -= 240;
+      } else if (remEval.singleMove) {
+        score += 460 + bombGain * 4;
+      } else if (remEval.turns <= 2) {
+        score += 130 + bombGain * 3;
+      } else {
+        score -= 130;
+      }
+    } else {
+      if (isHighCtrl && !isEndgamePush) {
+        const mustBlockSingle = nextCount === 1 && m.type === '单张' && !hasNonSingleLead;
+        const mustBlockPair = nextCount === 2 && m.type === '对子';
+        if (!mustBlockSingle && !mustBlockPair) {
+          score -= m.high === 15 ? 165 : m.type === '对子' ? 135 : 95;
+        }
+      } else if (unbeatableAll) {
+        if (remEval.singleMove) {
+          score += 520;
+        } else if (remEval.turns <= 2) {
+          score += 145;
+        } else if (isStruct) {
+          score += 72;
+        } else {
+          score += 48;
+        }
+      } else if (unbeatableNoBomb && (isStruct || isEndgamePush)) {
+        score += remEval.singleMove ? 180 : 38;
+      }
+
+      if (isStruct) {
+        score += 18 + m.cards.length * 2.8;
+      }
+
+      if (!isHighCtrl || isEndgamePush) {
+        if (nextCounters.length === 0) score += getTierLockBonus(nextCount, nextScore);
+        if (prevCounters.length === 0) score += getTierLockBonus(prevCount, prevScore);
+      }
+
+      if (nextCount === 1 && m.type === '单张' && hasNonSingleLead && !remEval.singleMove) {
+        score -= 110;
+      }
+
+      const counterPenalty =
+        nextNonBombs.length * (nextCount <= 4 ? 14 : 5.5) +
+        prevNonBombs.length * (prevCount <= 4 ? 11 : 4.0) +
+        (nextBombs.length + prevBombs.length) * 16;
+      score -= counterPenalty;
+
+      if (!remEval.singleMove) {
+        score -= m.high * (isStruct ? 1.4 : 2.3);
+      }
+    }
+  } else {
+    // ===== 跟牌博弈策略 =====
+    const splitCost = remEval.turns - baseEval.turns;
+    if (splitCost > 0) score -= splitCost * 20;
+
+    if (m.type === '炸弹') {
+      const bombGain = applyBombForSeat(scores, 0).myDelta;
+      if (maxOppBomb > m.high) {
+        score -= 220;
+      } else if (remEval.singleMove) {
+        score += 480 + bombGain * 4.5;
+      } else if (remEval.turns <= 2 || minOpp <= 2 || nextEval.singleMove || prevEval.singleMove) {
+        score += 150 + bombGain * 3.5;
+      } else if (minOpp <= 4) {
+        score += 45 + bombGain * 2;
+      } else {
+        score -= 75;
+      }
+    } else {
+      if (unbeatableAll) {
+        score += remEval.singleMove ? 520 : remEval.turns <= 2 ? 150 : 75;
+        if (nextCounters.length === 0) score += getTierLockBonus(nextCount, nextScore);
+        if (prevCounters.length === 0) score += getTierLockBonus(prevCount, prevScore);
+      } else if (unbeatableNoBomb) {
+        score += remEval.singleMove ? 180 : 35;
+      }
+
+      const counterPenalty =
+        nextNonBombs.length * (nextCount <= 4 ? 15 : 6.5) +
+        prevNonBombs.length * (prevCount <= 4 ? 12 : 4.8) +
+        (nextBombs.length + prevBombs.length) * 16;
+      score -= counterPenalty;
+
+      score -= m.high * (unbeatableAll ? 2.2 : 1.8);
+    }
+  }
+
+  return score;
+}
+
+function chooseCheat(hand, prev, legal, remaining, context) {
+  if (legal.length === 1) return legal[0];
+
+  const rawOppHands = context && Array.isArray(context.oppHands) ? context.oppHands : null;
+  if (!rawOppHands || rawOppHands.length < 2) {
+    const win = legal.find(m => m.cards.length === hand.length);
+    return win || chooseHard(hand, prev, legal, remaining);
+  }
+
+  const nextHand = Array.isArray(rawOppHands[0]) ? rawOppHands[0] : [];
+  const prevHand = Array.isArray(rawOppHands[1]) ? rawOppHands[1] : [];
+  const oppHands = [nextHand, prevHand];
+
+  if (nextHand.length === 0 && prevHand.length === 0) {
+    const win = legal.find(m => m.cards.length === hand.length);
+    return win || chooseHard(hand, prev, legal, remaining);
+  }
+
+  const scores = normalizeScores(context?.scores);
+  const myScore = scores[0];
+  const nextScore = scores[1];
+  const prevScore = scores[2];
+  const nextCount = nextHand.length;
+  const prevCount = prevHand.length;
+  const oppCounts = [0, nextCount, prevCount];
+
+  // 1. 最优点数必胜链（领出或跟牌后直接通过全桌无敌链清空，比较是否先炸赚 +20 分）
+  if (!prev) {
+    const bestChain = findBestWinningChain(hand, oppHands, scores, { nodes: 0, maxNodes: 80 });
+    if (bestChain && bestChain.move) {
+      return bestChain.move;
+    }
+  } else {
+    const directWins = legal.filter(m => m.cards.length === hand.length);
+    if (directWins.length > 0) {
+      let bestWin = directWins[0];
+      let bestPts = -Infinity;
+      for (const w of directWins) {
+        const pts = applyRoundWinForSeat(scores, oppCounts, 0, w.type === '炸弹').myDelta;
+        if (pts > bestPts) {
+          bestPts = pts;
+          bestWin = w;
+        }
+      }
+      return bestWin;
+    }
+
+    const candidatesForChain = pruneCandidates(hand, legal);
+    let bestFollowChain = null;
+    for (const m of candidatesForChain) {
+      if (!isTableUnbeatable(m, oppHands)) continue;
+      const rem = removeCards(hand, m.cards);
+      let nextScores = scores;
+      let stepDelta = 0;
+      if (m.type === '炸弹') {
+        const b = applyBombForSeat(scores, 0);
+        nextScores = b.scores;
+        stepDelta = b.myDelta;
+        if (b.over) {
+          if (!bestFollowChain || stepDelta > bestFollowChain.netPoints) {
+            bestFollowChain = { move: m, netPoints: stepDelta };
+          }
+          continue;
+        }
+      }
+      const sub = findBestWinningChain(rem, oppHands, nextScores, { nodes: 0, maxNodes: 45 });
+      if (sub) {
+        const total = stepDelta + sub.netPoints;
+        if (!bestFollowChain || total > bestFollowChain.netPoints) {
+          bestFollowChain = { move: m, netPoints: total };
+        }
+      }
+    }
+    if (bestFollowChain) return bestFollowChain.move;
+  }
+
+  // 2. 构建统一启发式上下文并对全部候选招打分
+  const minOpp = Math.min(nextCount || 16, prevCount || 16);
+  const nextEval = evaluateHand(nextHand);
+  const prevEval = evaluateHand(prevHand);
+  const baseEval = evaluateHand(hand);
+  const candidates = pruneCandidates(hand, legal);
+
+  const maxOppBomb = Math.max(getMaxBombRank(nextHand), getMaxBombRank(prevHand));
+  const nextThreatWin = nextCount <= 6 && (nextEval.singleMove || hasQuickWinningChain(nextHand, [hand, prevHand]));
+  const prevThreatWin = prevCount <= 6 && (prevEval.singleMove || hasQuickWinningChain(prevHand, [hand, nextHand]));
+  const defensiveMode = (nextThreatWin || prevThreatWin) && baseEval.turns >= 3;
+
+  const ctx = {
+    hand, prev, nextHand, prevHand, oppHands, scores,
+    myScore, nextScore, prevScore, nextCount, prevCount, minOpp,
+    nextEval, prevEval, baseEval, maxOppBomb, defensiveMode,
+    myCurrentTierLoss: Math.min(myScore, calcTierLoss(hand.length)),
+    nextSingleRank: nextCount === 1 ? nextHand[0].r : 0,
+    prevSingleRank: prevCount === 1 ? prevHand[0].r : 0,
+    hasNonSingleLead: !prev && candidates.some(m => m.type !== '单张' && m.type !== '炸弹'),
+  };
+
+  const scored = candidates.map(m => ({ m, s: scoreCheatCandidate(m, ctx) }));
+  scored.sort((a, b) => b.s - a.s);
+
+  // 3. 全盘快速公平仿真：合并启发式前几名 + chooseHard 推荐招 + 关键压制/炸弹招，直接按终局净赢点数择优
+  const totalCards = hand.length + nextCount + prevCount;
+  const maxRolloutCount = totalCards <= 20 ? 7 : totalCards <= 34 ? 6 : 5;
+
+  const pool = [];
+  const seen = new Set();
+  const pushCandidate = (m, s) => {
+    if (!m || pool.length >= maxRolloutCount) return;
+    const k = moveKey(m);
+    if (seen.has(k)) return;
+    seen.add(k);
+    pool.push({ m, s });
+  };
+
+  // 先纳入 scoreCheatCandidate 前 3~4 名
+  const topHeuristicCount = Math.min(maxRolloutCount - 2, scored.length);
+  for (let i = 0; i < topHeuristicCount; i++) {
+    pushCandidate(scored[i].m, scored[i].s);
+  }
+
+  // 纳入 chooseHard 的推荐招（保证基线不低于困难 AI）
+  const hardRec = chooseHard(hand, prev, legal, [nextCount, prevCount]);
+  if (hardRec) {
+    const found = scored.find(x => moveKey(x.m) === moveKey(hardRec));
+    pushCandidate(hardRec, found ? found.s : scoreCheatCandidate(hardRec, ctx));
+  }
+
+  // 纳入关键无人能压炸弹（若有）
+  const safeBomb = scored.find(x => x.m.type === '炸弹' && x.m.high > maxOppBomb);
+  if (safeBomb) {
+    pushCandidate(safeBomb.m, safeBomb.s);
+  }
+
+  // 用剩余启发式高分招补满配额
+  for (let i = topHeuristicCount; i < scored.length && pool.length < maxRolloutCount; i++) {
+    pushCandidate(scored[i].m, scored[i].s);
+  }
+
+  if (pool.length <= 1) {
+    return pool[0]?.m || scored[0]?.m || legal[0];
+  }
+
+  let bestMove = pool[0].m;
+  let bestKey = -Infinity;
+
+  for (const item of pool) {
+    const simNet = simulateEndgameMove(item.m, hand, nextHand, prevHand, scores);
+    // 主目标为仿真净赢点数，同分时用启发式分作细粒度决胜
+    const key = simNet * 1000 + item.s;
+    if (key > bestKey) {
+      bestKey = key;
+      bestMove = item.m;
+    }
+  }
+
+  return bestMove;
+}
+
+export function choose(hand, prev = null, level = 1, remaining = [16, 16], context = null) {
   if (!Array.isArray(hand) || hand.length === 0) return null;
   const legal = moves(hand, prev);
   if (legal.length === 0) return null;
@@ -664,6 +1399,7 @@ export function choose(hand, prev = null, level = 1, remaining = [16, 16]) {
 
   let picked = null;
   if (level === 0) picked = chooseEasy(hand, prev, legal);
+  else if (level >= 3) picked = chooseCheat(hand, prev, legal, rem, context);
   else if (level === 2) picked = chooseHard(hand, prev, legal, rem);
   else picked = chooseMedium(hand, prev, legal, rem);
 
@@ -675,6 +1411,10 @@ function fmtMove(move) {
   if (move.type === '单张') return `单张 ${rank(move.high)}`;
   if (move.type === '对子') return `对 ${rank(move.high)}`;
   if (move.type === '三张') return `三个 ${rank(move.high)}`;
+  if (move.type === '三带一') {
+    const k1 = rank(move.cards[3].r);
+    return `三带一（${rank(move.high)}带${k1}）`;
+  }
   if (move.type === '飞机') {
     const k = move.cards.length / 5;
     return `飞机 ${rank(move.high - k + 1)}~${rank(move.high)}带${k * 2}张`;
@@ -734,7 +1474,7 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
   const left = removeCards(hand, move.cards);
   const leftMove = analyze(left);
 
-  if (leftMove && isUnbeatable(move)) {
+  if (leftMove && isMoveLegalForHand(leftMove, left, null) && isUnbeatable(move)) {
     if (move.type === '炸弹' && move.high === 13) {
       return {
         move,
@@ -811,50 +1551,4 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
     move,
     reason: `用${fmtMove(move)}稳健压制，拆牌代价最小且保留关键大牌控制节奏。`
   };
-}
-
-function calcTierLoss(count) {
-  const n = Math.max(0, count);
-  if (n >= 16) return 30;
-  if (n >= 13) return 15;
-  if (n >= 8) return 10;
-  if (n >= 3) return 5;
-  return 0;
-}
-
-const BOMB_SCORE_PER_OPPONENT = 10;
-
-function transferScores(scores, winner, getRawLoss) {
-  const next = scores.slice();
-  const delta = [0, 0, 0];
-  let gained = 0;
-
-  for (let i = 0; i < 3; i++) {
-    if (i === winner) continue;
-    const rawLoss = getRawLoss(i);
-    const actualLoss = Math.min(Math.max(0, next[i]), rawLoss);
-    next[i] -= actualLoss;
-    delta[i] = actualLoss > 0 ? -actualLoss : 0;
-    gained += actualLoss;
-  }
-
-  next[winner] += gained;
-  delta[winner] = gained;
-
-  const over = next.some(s => s <= 0);
-  const top = Math.max(...next);
-  const leaders = [];
-  for (let i = 0; i < 3; i++) {
-    if (next[i] === top) leaders.push(i);
-  }
-
-  return { scores: next, delta, over, leaders };
-}
-
-export function settle(scores, counts, winner) {
-  return transferScores(scores, winner, i => calcTierLoss(counts[i]));
-}
-
-export function settleBomb(scores, winner) {
-  return transferScores(scores, winner, () => BOMB_SCORE_PER_OPPONENT);
 }

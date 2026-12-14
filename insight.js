@@ -4,6 +4,7 @@ const SUPPORTED_TYPES = new Set([
   '单张',
   '对子',
   '三张',
+  '三带一',
   '三带二',
   '顺子',
   '连对',
@@ -12,11 +13,12 @@ const SUPPORTED_TYPES = new Set([
 ]);
 
 const TYPE_PRIORITY = {
-  炸弹: 8,
-  飞机: 7,
-  连对: 6,
-  顺子: 5,
-  三带二: 4,
+  炸弹: 9,
+  飞机: 8,
+  连对: 7,
+  顺子: 6,
+  三带二: 5,
+  三带一: 4,
   三张: 3,
   对子: 2,
   单张: 1,
@@ -358,6 +360,7 @@ function formatMoveLabel(type, len, high) {
   if (type === '单张') return { coreLabel: hi, label: `单${hi}` };
   if (type === '对子') return { coreLabel: hi, label: `对${hi}` };
   if (type === '三张') return { coreLabel: hi, label: `三${hi}` };
+  if (type === '三带一') return { coreLabel: hi, label: `三带一(${hi})` };
   if (type === '三带二') return { coreLabel: hi, label: `三带二(${hi})` };
   if (type === '顺子') {
     const lo = fmtRank(high - len + 1);
@@ -413,6 +416,10 @@ function checkOpponentCanBeat(rep, ctx) {
       }
     }
     return { canBeat: false, reason: '外牌无更高点数达到3张' };
+  }
+
+  if (type === '三带一') {
+    return { canBeat: false, reason: '三带一仅限领出收尾，跟牌阶段无法用同牌型压制' };
   }
 
   if (type === '三带二') {

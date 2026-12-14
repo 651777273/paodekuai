@@ -3,6 +3,8 @@ import {
   sortCards,
   analyze,
   beats,
+  isMoveLegalForHand,
+  getIllegalMoveReason,
   moves,
   choose,
   settle,
@@ -10,13 +12,24 @@ import {
 } from '../engine.js';
 
 const INITIAL_SCORE = 500;
+const MIN_BOT_SPEED_MS = 1000;
+const MAX_BOT_SPEED_MS = 3000;
+const DEFAULT_BOT_SPEED_MS = 1500;
+
 const BOT_PRESETS = [
-  { botId: 'bot-1', nickname: '电脑 · 苏清澜', gender: '女', avatarUrl: '' },
-  { botId: 'bot-2', nickname: '电脑 · 陆沉舟', gender: '男', avatarUrl: '' },
+  { botId: 'bot-1', nickname: '电脑 · 墨棋先生', gender: '男', avatarUrl: '' },
+  { botId: 'bot-2', nickname: '电脑 · 白鹭算师', gender: '女', avatarUrl: '' },
+  { botId: 'bot-3', nickname: '电脑 · 玄机道长', gender: '男', avatarUrl: '' },
 ];
 
 function isBombMove(move) {
   return Boolean(move && typeof move.type === 'string' && move.type.includes('炸'));
+}
+
+function clampBotSpeed(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return DEFAULT_BOT_SPEED_MS;
+  return Math.max(MIN_BOT_SPEED_MS, Math.min(MAX_BOT_SPEED_MS, Math.round(n)));
 }
 
 function cloneCards(cards) {
@@ -38,7 +51,7 @@ function validateMoveAgainstHand(move, hand, prev) {
   if (!move.cards.every((c) => handIds.has(c.id))) return false;
   const checked = analyze(move.cards);
   if (!checked) return false;
-  return beats(checked, prev);
+  return isMoveLegalForHand(checked, hand, prev);
 }
 
 export function createRoom({
@@ -52,7 +65,13 @@ export function createRoom({
 
   let phase = 'lobby'; // 'lobby' | 'playing' | 'settled'
   let seats = [null, null, null];
-  let difficulty = 1; // 0 simple, 1 medium, 2 hard
+  let difficulty = 1; // 0 simple, 1 medium, 2 hard, 3 cheat
+
+  // 3 电脑观战学习模式状态
+  let spectatorMode = false;
+  let botDifficulties = [1, 2, 3];
+  let botSpeedMs = DEFAULT_BOT_SPEED_MS;
+  const userWatchSeats = new Map(); // userId -> 0 | 1 | 2
 
   // Authoritative match state (absolute seat indices 0, 1, 2)
   let round = 1;
@@ -102,22 +121,31 @@ export function createRoom({
     return seats.filter((s) => s && s.type === 'human').length;
   }
 
+  function getOnlineHumanCount() {
+    return seats.filter((s) => s && s.type === 'human' && s.online).length;
+  }
+
   function seatPublicInfo(seat, viewerUserId, absSeat) {
     if (!seat) return null;
     if (seat.type === 'bot') {
       return {
         type: 'bot',
+        isBot: true,
+        takenOver: Boolean(seat.takenOver),
         absSeat,
         botId: seat.botId,
         nickname: seat.nickname,
         gender: seat.gender,
-        avatarUrl: '',
+        avatarUrl: seat.avatarUrl || '',
+        difficulty: seat.difficulty != null ? seat.difficulty : difficulty,
         online: true,
         isMe: false,
       };
     }
     return {
       type: 'human',
+      isBot: false,
+      takenOver: false,
       absSeat,
       userId: seat.userId,
       phone: seat.phone,
@@ -200,15 +228,22 @@ export function createRoom({
         .join('，');
       out.toastText = `炸弹得分！${winnerName} +${ev.delta[ev.leader]}（${lossText}）`;
     }
+    if (ev.kind === 'bot-takeover') {
+      const baseName = ev.originalName || `玩家${(ev.absSeat ?? 0) + 1}`;
+      out.toastText = `${baseName} 已退出，剩余手牌与积分由电脑接管`;
+    }
     return out;
   }
 
   function buildSnapshotFor(userId) {
     const myAbsSeat = getSeatIndexByUserId(userId);
-    const baseSeat = myAbsSeat >= 0 ? myAbsSeat : 0;
+    const isSpectating = spectatorMode && phase !== 'lobby';
+    const watchAbsSeat = isSpectating ? (userWatchSeats.get(userId) ?? 0) : null;
+    const baseSeat = isSpectating ? watchAbsSeat : myAbsSeat >= 0 ? myAbsSeat : 0;
     const humanCount = getHumanCount();
     const toAbs = (rel) => (baseSeat + rel) % 3;
     const toRel = (abs) => (abs == null ? null : (abs - baseSeat + 3) % 3);
+    const currentBotDiffs = seats.map((s, i) => s?.difficulty ?? (spectatorMode ? botDifficulties[i] : difficulty));
 
     const lobby = {
       phase,
@@ -216,7 +251,10 @@ export function createRoom({
       mySeat: myAbsSeat,
       humanCount,
       difficulty,
-      canStart: phase === 'lobby' && myAbsSeat >= 0 && humanCount >= 2,
+      spectatorMode,
+      botDifficulties: [...botDifficulties],
+      botSpeedMs,
+      canStart: phase === 'lobby' && myAbsSeat >= 0 && humanCount >= 1,
     };
 
     if (phase === 'lobby') {
@@ -256,14 +294,22 @@ export function createRoom({
       lastEvent: rotateEvent(lastEvent, baseSeat, myAbsSeat),
       lobby,
       game: {
-        isSeated: myAbsSeat >= 0,
+        isSpectating,
+        isSeated: isSpectating ? true : myAbsSeat >= 0,
         myAbsSeat,
+        watchAbsSeat,
+        botSpeedMs,
+        botDifficulties: currentBotDiffs,
         round,
         difficulty,
         players: rotatedPlayers,
         scores: [0, 1, 2].map((rel) => scores[toAbs(rel)]),
         bombDelta: [0, 1, 2].map((rel) => bombDelta[toAbs(rel)]),
-        myHand: myAbsSeat >= 0 ? cloneCards(hands[myAbsSeat]) : [],
+        myHand: isSpectating
+          ? cloneCards(hands[baseSeat])
+          : myAbsSeat >= 0
+            ? cloneCards(hands[myAbsSeat])
+            : [],
         handCounts: [0, 1, 2].map((rel) => hands[toAbs(rel)].length),
         seenCards: cloneCards(seenCards),
         turn: toRel(turn),
@@ -293,6 +339,70 @@ export function createRoom({
     for (const [ws, meta] of connections.entries()) {
       ws.send(buildSnapshotFor(meta.user.id));
     }
+  }
+
+  function resetToLobby() {
+    cancelTimers();
+    phase = 'lobby';
+    spectatorMode = false;
+    userWatchSeats.clear();
+    // 保留在线真人座位，清理所有电脑（含接管电脑与观战电脑）与离线座位
+    seats = seats.map((s) => (s && s.type === 'human' && s.online ? s : null));
+    round = 1;
+    scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
+    bombDelta = [0, 0, 0];
+    hands = [[], [], []];
+    seenCards = [];
+    turn = 0;
+    lastMove = null;
+    trickOwner = null;
+    passCount = 0;
+    trickSlots = [null, null, null];
+    resolvingTrick = false;
+    roundEnded = false;
+    matchOver = false;
+    settlement = null;
+    statusMeta = { kind: 'idle' };
+    broadcast({ kind: 'lobby-reset' });
+  }
+
+  function takeoverSeatByBot(seatIdx) {
+    const prevSeat = seats[seatIdx];
+    if (!prevSeat || prevSeat.type !== 'human') return false;
+
+    const baseName = String(prevSeat.nickname || `玩家${seatIdx + 1}`).replace(/（电脑接管）$/, '');
+    const takeoverName = `${baseName}（电脑接管）`;
+
+    // 无缝转为电脑接管：保留 hands[seatIdx]、scores[seatIdx]、bombDelta[seatIdx] 与轮次顺序
+    seats[seatIdx] = {
+      type: 'bot',
+      isBot: true,
+      takenOver: true,
+      botId: `takeover-${seatIdx}-${prevSeat.userId}`,
+      originalUserId: prevSeat.userId,
+      originalNickname: baseName,
+      nickname: takeoverName,
+      gender: prevSeat.gender || '男',
+      avatarUrl: prevSeat.avatarUrl || '',
+    };
+
+    // 只有当桌上已无任何在线真人玩家时才重置牌桌回大厅
+    if (getOnlineHumanCount() === 0) {
+      resetToLobby();
+      return true;
+    }
+
+    broadcast({
+      kind: 'bot-takeover',
+      absSeat: seatIdx,
+      originalName: baseName,
+      nickname: takeoverName,
+    });
+
+    if (phase === 'playing' && turn === seatIdx && !roundEnded && !resolvingTrick) {
+      queueBotTurn();
+    }
+    return true;
   }
 
   function startRound(starterSeat) {
@@ -393,7 +503,6 @@ export function createRoom({
     if (
       !roundEnded &&
       !matchOver &&
-      passCount === 2 &&
       lastMove &&
       isBombMove(lastMove) &&
       trickOwner === nextLeader
@@ -500,7 +609,7 @@ export function createRoom({
   }
 
   function persistMatchStats(leaderAbsSeats) {
-    if (!db) return;
+    if (!db || spectatorMode) return;
     const participantUserIds = seats
       .filter((s) => s && s.type === 'human')
       .map((s) => s.userId);
@@ -520,14 +629,24 @@ export function createRoom({
     if (phase !== 'playing' || roundEnded || resolvingTrick) return;
     if (!seats[seat] || seats[seat].type !== 'bot') return;
 
-    const delay = aiDelayMs + Math.floor(Math.random() * 200);
+    const delay = spectatorMode
+      ? clampBotSpeed(botSpeedMs)
+      : aiDelayMs + Math.floor(Math.random() * 200);
+
     schedule(() => {
       if (phase !== 'playing' || turn !== seat || roundEnded || resolvingTrick) return;
       if (!seats[seat] || seats[seat].type !== 'bot') return;
 
       const hand = hands[seat];
-      const remaining = [hands[(seat + 1) % 3].length, hands[(seat + 2) % 3].length];
-      let chosen = choose(hand, lastMove, difficulty, remaining);
+      const nextSeat = (seat + 1) % 3;
+      const prevSeat = (seat + 2) % 3;
+      const remaining = [hands[nextSeat].length, hands[prevSeat].length];
+      const context = {
+        oppHands: [hands[nextSeat], hands[prevSeat]],
+        scores: [scores[seat], scores[nextSeat], scores[prevSeat]],
+      };
+      const seatDiff = seats[seat]?.difficulty ?? difficulty;
+      let chosen = choose(hand, lastMove, seatDiff, remaining, context);
 
       if (chosen && !validateMoveAgainstHand(chosen, hand, lastMove)) {
         chosen = null;
@@ -581,12 +700,20 @@ export function createRoom({
         set.delete(ws);
         if (set.size === 0) {
           userSockets.delete(meta.user.id);
+          userWatchSeats.delete(meta.user.id);
           const seatIdx = getSeatIndexByUserId(meta.user.id);
           if (seatIdx >= 0) {
-            seats[seatIdx].online = false;
-            broadcast();
+            if (phase === 'playing' || phase === 'settled') {
+              takeoverSeatByBot(seatIdx);
+            } else {
+              seats[seatIdx].online = false;
+              broadcast();
+            }
           }
         }
+      }
+      if (spectatorMode && connections.size === 0) {
+        resetToLobby();
       }
     },
 
@@ -625,6 +752,8 @@ export function createRoom({
       }
       seats[idx] = {
         type: 'human',
+        isBot: false,
+        takenOver: false,
         userId: user.id,
         phone: user.phone,
         nickname: user.nickname,
@@ -637,14 +766,16 @@ export function createRoom({
     },
 
     leaveSeat(userId) {
-      if (phase !== 'lobby') {
-        return { error: '对局进行中，请先结束并返回大厅' };
-      }
       const idx = getSeatIndexByUserId(userId);
-      if (idx >= 0) {
-        seats[idx] = null;
-        broadcast();
+      if (idx < 0) {
+        return { ok: true };
       }
+      if (phase === 'playing' || phase === 'settled') {
+        takeoverSeatByBot(idx);
+        return { ok: true, takenOver: true };
+      }
+      seats[idx] = null;
+      broadcast();
       return { ok: true };
     },
 
@@ -665,7 +796,7 @@ export function createRoom({
 
     setDifficulty(nextDiff) {
       const d = Number(nextDiff);
-      if (![0, 1, 2].includes(d)) return { error: '无效的难度设置' };
+      if (![0, 1, 2, 3].includes(d)) return { error: '无效的难度设置' };
       difficulty = d;
       broadcast();
       return { ok: true };
@@ -680,9 +811,12 @@ export function createRoom({
         return { error: '请先选择一个座位入座' };
       }
       const humanCount = getHumanCount();
-      if (humanCount < 2) {
-        return { error: '至少需要 2 名玩家入座，点击开始将自动补 1 个电脑' };
+      if (humanCount < 1) {
+        return { error: '请先选择空座加入牌桌' };
       }
+
+      spectatorMode = false;
+      userWatchSeats.clear();
 
       // Automatically fill remaining empty seat(s) with Computer bot(s)
       let botIdx = 0;
@@ -692,6 +826,8 @@ export function createRoom({
           botIdx += 1;
           seats[i] = {
             type: 'bot',
+            isBot: true,
+            takenOver: false,
             botId: preset.botId,
             nickname: preset.nickname,
             gender: preset.gender,
@@ -708,7 +844,85 @@ export function createRoom({
       return { ok: true };
     },
 
+    startSpectatorGame(
+      userId,
+      { botDifficulties: nextDiffs = [1, 2, 3], watchSeat = 0, botSpeedMs: nextSpeed = DEFAULT_BOT_SPEED_MS } = {}
+    ) {
+      if (phase !== 'lobby') {
+        return { error: '当前已在对局中' };
+      }
+      if (!Array.isArray(nextDiffs) || nextDiffs.length !== 3) {
+        return { error: '需要为 3 名电脑分别指定强度' };
+      }
+      const parsedDiffs = nextDiffs.map((v) => Number(v));
+      if (!parsedDiffs.every((d) => [0, 1, 2, 3].includes(d))) {
+        return { error: '无效的电脑强度设置' };
+      }
+      const wSeat = Number(watchSeat);
+      if (!Number.isInteger(wSeat) || wSeat < 0 || wSeat > 2) {
+        return { error: '观战座位号无效' };
+      }
+
+      botDifficulties = parsedDiffs;
+      botSpeedMs = clampBotSpeed(nextSpeed);
+      spectatorMode = true;
+      userWatchSeats.clear();
+      if (userId != null) {
+        userWatchSeats.set(userId, wSeat);
+      }
+
+      // 清理大厅占座，将 3 个座位全部设为电脑并绑定各自强度
+      seats = [0, 1, 2].map((i) => ({
+        type: 'bot',
+        isBot: true,
+        takenOver: false,
+        botId: BOT_PRESETS[i].botId,
+        nickname: BOT_PRESETS[i].nickname,
+        gender: BOT_PRESETS[i].gender,
+        avatarUrl: BOT_PRESETS[i].avatarUrl || '',
+        difficulty: botDifficulties[i],
+      }));
+
+      round = 1;
+      scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
+      matchOver = false;
+      startRound(0);
+      return { ok: true };
+    },
+
+    setWatchSeat(userId, seatIndex) {
+      if (!spectatorMode || phase === 'lobby') {
+        return { error: '当前未处于观战学习模式' };
+      }
+      const idx = Number(seatIndex);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 2) {
+        return { error: '观战座位号无效' };
+      }
+      userWatchSeats.set(userId, idx);
+      const sockets = userSockets.get(userId);
+      if (sockets) {
+        const snap = buildSnapshotFor(userId);
+        for (const ws of sockets) {
+          ws.send(snap);
+        }
+      }
+      return { ok: true, watchSeat: idx };
+    },
+
+    setBotSpeed(speedMs) {
+      const n = Number(speedMs);
+      if (!Number.isFinite(n)) {
+        return { error: '无效的出牌速度设置' };
+      }
+      botSpeedMs = clampBotSpeed(n);
+      broadcast();
+      return { ok: true, botSpeedMs };
+    },
+
     play(userId, cardIds) {
+      if (spectatorMode) {
+        return { error: '观战学习模式下不可代打' };
+      }
       if (phase !== 'playing' || resolvingTrick || roundEnded) {
         return { error: '当前无法出牌' };
       }
@@ -732,14 +946,18 @@ export function createRoom({
       if (!move) {
         return { error: '所选牌不是合法牌型' };
       }
-      if (lastMove && !beats(move, lastMove)) {
-        return { error: '所选牌压不过当前桌面牌' };
+      const illegalReason = getIllegalMoveReason(move, hand, lastMove);
+      if (illegalReason) {
+        return { error: illegalReason };
       }
       executePlay(seat, move);
       return { ok: true };
     },
 
     pass(userId) {
+      if (spectatorMode) {
+        return { error: '观战学习模式下不可代打' };
+      }
       if (phase !== 'playing' || resolvingTrick || roundEnded) {
         return { error: '当前无法过牌' };
       }
@@ -762,8 +980,17 @@ export function createRoom({
     },
 
     nextRound(userId) {
+      if (phase === 'playing') {
+        return { ok: true, alreadyStarted: true };
+      }
       if (phase !== 'settled' || matchOver) {
         return { error: '当前不能开始下一局' };
+      }
+      if (spectatorMode) {
+        const starter = settlement?.winner != null ? settlement.winner : 0;
+        round += 1;
+        startRound(starter);
+        return { ok: true };
       }
       const seat = getSeatIndexByUserId(userId);
       if (seat < 0) return { error: '只有入座玩家可操作' };
@@ -774,8 +1001,18 @@ export function createRoom({
     },
 
     rematch(userId) {
+      if (phase === 'playing') {
+        return { ok: true, alreadyStarted: true };
+      }
       if (phase !== 'settled') {
         return { error: '当前不能重开整场' };
+      }
+      if (spectatorMode) {
+        round = 1;
+        scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
+        matchOver = false;
+        startRound(0);
+        return { ok: true };
       }
       const seat = getSeatIndexByUserId(userId);
       if (seat < 0) return { error: '只有入座玩家可操作' };
@@ -787,36 +1024,38 @@ export function createRoom({
     },
 
     returnToLobby(userId) {
+      if (spectatorMode) {
+        resetToLobby();
+        return { ok: true };
+      }
       const seat = getSeatIndexByUserId(userId);
       if (seat < 0 && phase !== 'lobby') {
         return { error: '只有入座玩家可返回大厅' };
       }
-      cancelTimers();
-      phase = 'lobby';
-      // Strip bots and keep seated humans
-      seats = seats.map((s) => (s && s.type === 'human' ? s : null));
-      round = 1;
-      scores = [INITIAL_SCORE, INITIAL_SCORE, INITIAL_SCORE];
-      bombDelta = [0, 0, 0];
-      hands = [[], [], []];
-      seenCards = [];
-      lastMove = null;
-      trickOwner = null;
-      passCount = 0;
-      trickSlots = [null, null, null];
-      resolvingTrick = false;
-      roundEnded = false;
-      matchOver = false;
-      settlement = null;
-      statusMeta = { kind: 'idle' };
-      broadcast({ kind: 'lobby-reset' });
+      if (phase === 'playing' || phase === 'settled') {
+        takeoverSeatByBot(seat);
+        return { ok: true };
+      }
+      resetToLobby();
       return { ok: true };
     },
 
     getSnapshotFor: buildSnapshotFor,
 
     getDebugState() {
-      return { phase, seats, round, scores, turn, hands, difficulty, matchOver };
+      return {
+        phase,
+        seats,
+        round,
+        scores,
+        turn,
+        hands,
+        difficulty,
+        matchOver,
+        spectatorMode,
+        botDifficulties,
+        botSpeedMs,
+      };
     },
 
     destroy() {
