@@ -51,6 +51,12 @@
         </nav>
 
         <div class="topbar-right">
+          <button id="btn-multiplayer" class="mp-entry-btn" type="button" title="多人联机对战">
+            <span class="mp-entry-dot" id="mp-entry-dot" aria-hidden="true"></span>
+            <span class="mp-entry-avatar" id="mp-entry-avatar" hidden></span>
+            <span class="mp-entry-label" id="mp-entry-label">多人联机</span>
+          </button>
+
           <label class="diff-wrap" for="difficulty-select">
             <span class="diff-label">难度</span>
             <select id="difficulty-select" class="diff-select" aria-label="AI 难度">
@@ -339,6 +345,114 @@
           <div class="modal-footer">
             <button class="act-btn act-secondary" type="button" data-close-modal>返回牌局</button>
             <button id="btn-quiz-next" class="act-btn act-primary" type="button">换一题</button>
+          </div>
+        </div>
+
+        <div id="modal-multiplayer" class="modal-card modal-mp" role="dialog" aria-modal="true" aria-labelledby="mp-title" hidden>
+          <div class="modal-header">
+            <div class="mp-heading">
+              <h2 id="mp-title" class="modal-title">多人联机 · 好友牌桌</h2>
+              <span id="mp-conn-pill" class="mp-conn-pill" hidden>未连接</span>
+            </div>
+            <button class="modal-close" type="button" data-close-modal aria-label="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="modal-body mp-body">
+            <div id="mp-auth-view" class="mp-auth-view">
+              <div class="mp-auth-tabs" role="tablist" aria-label="账号方式">
+                <button class="mp-auth-tab is-active" type="button" role="tab" aria-selected="true" data-auth-tab="login">手机号登录</button>
+                <button class="mp-auth-tab" type="button" role="tab" aria-selected="false" data-auth-tab="register">注册新账号</button>
+              </div>
+
+              <div id="mp-auth-error" class="mp-auth-error" role="alert" hidden></div>
+
+              <form id="mp-login-form" class="mp-form" novalidate>
+                <label class="mp-field">
+                  <span class="mp-field-label">手机号码</span>
+                  <input id="mp-login-phone" class="mp-input" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入 11 位手机号码" required />
+                </label>
+                <label class="mp-field">
+                  <span class="mp-field-label">登录密码</span>
+                  <input id="mp-login-password" class="mp-input" type="password" autocomplete="current-password" placeholder="请输入密码" required />
+                </label>
+                <button id="btn-mp-login-submit" class="act-btn act-primary mp-submit-btn" type="submit">登录进入大厅</button>
+              </form>
+
+              <form id="mp-register-form" class="mp-form" novalidate hidden>
+                <label class="mp-field">
+                  <span class="mp-field-label">手机号码</span>
+                  <input id="mp-reg-phone" class="mp-input" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号码" required />
+                </label>
+                <div class="mp-field-row">
+                  <label class="mp-field">
+                    <span class="mp-field-label">昵称</span>
+                    <input id="mp-reg-nickname" class="mp-input" type="text" maxlength="12" placeholder="如：王哥" required />
+                  </label>
+                  <div class="mp-field mp-field-gender">
+                    <span class="mp-field-label">性别</span>
+                    <div class="mp-gender-group">
+                      <label class="mp-gender-opt"><input type="radio" name="reg-gender" value="男" checked /><span>男</span></label>
+                      <label class="mp-gender-opt"><input type="radio" name="reg-gender" value="女" /><span>女</span></label>
+                    </div>
+                  </div>
+                </div>
+                <label class="mp-field">
+                  <span class="mp-field-label">设置密码</span>
+                  <input id="mp-reg-password" class="mp-input" type="password" autocomplete="new-password" placeholder="4-32 位密码" required />
+                </label>
+                <button id="btn-mp-reg-submit" class="act-btn act-primary mp-submit-btn" type="submit">注册并进入大厅</button>
+              </form>
+
+              <p class="mp-auth-note">一桌最多 3 名玩家，2 名玩家入座点击开始将自动补入 1 名电脑对手。</p>
+            </div>
+
+            <div id="mp-lobby-view" class="mp-lobby-view" hidden>
+              <div class="mp-profile-card">
+                <div class="mp-profile-left">
+                  <div id="mp-profile-avatar" class="mp-profile-avatar"></div>
+                  <div class="mp-profile-info">
+                    <div class="mp-profile-name-row">
+                      <strong id="mp-profile-name"></strong>
+                      <span id="mp-profile-gender" class="mp-gender-pill"></span>
+                    </div>
+                    <div id="mp-profile-phone" class="mp-profile-sub"></div>
+                    <div id="mp-profile-stats" class="mp-profile-stats"></div>
+                  </div>
+                </div>
+                <div class="mp-profile-actions">
+                  <label class="pill-btn mp-upload-btn" for="mp-avatar-input">上传头像</label>
+                  <input id="mp-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+                  <button id="btn-mp-logout" class="pill-btn mp-logout-btn" type="button">退出登录</button>
+                </div>
+              </div>
+
+              <div class="mp-table-section">
+                <div class="mp-table-head">
+                  <h3>三人联机牌桌</h3>
+                  <label class="mp-diff-box" for="mp-diff-select">
+                    <span>补位电脑难度</span>
+                    <select id="mp-diff-select" class="mp-diff-select">
+                      <option value="0">简单</option>
+                      <option value="1" selected>中等</option>
+                      <option value="2">困难</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="mp-seats-grid" class="mp-seats-grid"></div>
+                <p id="mp-lobby-hint" class="mp-lobby-hint"></p>
+              </div>
+            </div>
+          </div>
+
+          <div id="mp-modal-footer" class="modal-footer" hidden>
+            <button id="btn-mp-offline" class="act-btn act-secondary" type="button">单机模式</button>
+            <button id="btn-mp-return-lobby" class="act-btn act-secondary" type="button" hidden>结束当前对局</button>
+            <button id="btn-mp-resume" class="act-btn act-primary" type="button" hidden>回到牌局</button>
+            <button id="btn-mp-start" class="act-btn act-primary" type="button">开始对局</button>
           </div>
         </div>
       </div>
