@@ -294,10 +294,14 @@ export function createMultiplayerServer({
               botDifficulties: msg.botDifficulties,
               watchSeat: msg.watchSeat,
               botSpeedMs: msg.botSpeedMs,
+              revealAllHands: Boolean(msg.revealAllHands),
             });
             break;
           case 'watch_seat':
             res = room.setWatchSeat(latestUser.id, msg.seatIndex);
+            break;
+          case 'set_reveal_all':
+            res = room.setRevealAll(latestUser.id, msg.revealAllHands);
             break;
           case 'set_bot_speed':
             res = room.setBotSpeed(msg.botSpeedMs);

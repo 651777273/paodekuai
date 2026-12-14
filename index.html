@@ -50,6 +50,29 @@
           </button>
         </nav>
 
+        <div id="spectator-bar" class="spectator-bar" aria-label="观战学习控制条" hidden>
+          <div class="spec-watch-group" role="group" aria-label="切换观看视角">
+            <span class="spec-label">观看视角</span>
+            <button class="spec-seat-btn is-active" type="button" data-watch-seat="0">1号 · 墨棋先生</button>
+            <button class="spec-seat-btn" type="button" data-watch-seat="1">2号 · 白鹭算师</button>
+            <button class="spec-seat-btn" type="button" data-watch-seat="2">3号 · 玄机道长</button>
+          </div>
+
+          <button id="btn-spec-reveal-all" class="spec-reveal-btn" type="button" aria-pressed="false" title="切换是否显示全部三位玩家的手牌">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M2.2 10C3.9 6.7 6.7 5 10 5C13.3 5 16.1 6.7 17.8 10C16.1 13.3 13.3 15 10 15C6.7 15 3.9 13.3 2.2 10Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              <circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <span id="spec-reveal-label">显示全员手牌</span>
+          </button>
+
+          <label class="spec-speed-box" for="spec-live-speed">
+            <span class="spec-label">出牌速度</span>
+            <input id="spec-live-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
+            <span id="spec-live-speed-val" class="spec-speed-val">1.5 秒</span>
+          </label>
+        </div>
+
         <div class="topbar-right">
           <button id="btn-multiplayer" class="mp-entry-btn" type="button" title="多人联机对战">
             <span class="mp-entry-dot" id="mp-entry-dot" aria-hidden="true"></span>
@@ -95,6 +118,15 @@
               <path d="M8.1 7.6C8.1 6.6 8.9 5.9 10 5.9C11.1 5.9 11.9 6.6 11.9 7.6C11.9 8.4 11.4 8.9 10.6 9.4C10.1 9.7 9.9 10 9.9 10.7V11.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
               <circle cx="9.95" cy="13.9" r="0.9" fill="currentColor" />
             </svg>
+          </button>
+
+          <button id="btn-exit" class="exit-btn" type="button" title="退出当前对局并返回大厅" aria-label="退出">
+            <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M8 4.2H5.2C4.2 4.2 3.5 4.9 3.5 5.9V14.1C3.5 15.1 4.2 15.8 5.2 15.8H8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <path d="M12.6 6.8L16.2 10L12.6 13.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M15.8 10H8.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <span>退出</span>
           </button>
         </div>
       </header>
@@ -246,25 +278,7 @@
                 </div>
               </div>
 
-              <div id="spectator-bar" class="spectator-bar" aria-label="观战学习控制条" hidden>
-                <div id="spectator-tip" class="spectator-tip" aria-live="polite">观战学习模式</div>
-                <div class="spectator-controls-row">
-                  <div class="spec-watch-group" role="group" aria-label="切换观看视角">
-                    <span class="spec-label">观看视角</span>
-                    <button class="spec-seat-btn is-active" type="button" data-watch-seat="0">1号 · 墨棋先生</button>
-                    <button class="spec-seat-btn" type="button" data-watch-seat="1">2号 · 白鹭算师</button>
-                    <button class="spec-seat-btn" type="button" data-watch-seat="2">3号 · 玄机道长</button>
-                  </div>
-
-                  <label class="spec-speed-box" for="spec-live-speed">
-                    <span class="spec-label">出牌速度</span>
-                    <input id="spec-live-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
-                    <span id="spec-live-speed-val" class="spec-speed-val">1.5 秒</span>
-                  </label>
-
-                  <button id="btn-spec-return-lobby" class="act-btn act-secondary spec-return-btn" type="button">返回大厅</button>
-                </div>
-              </div>
+              <div id="spectator-tip" class="spectator-tip" aria-live="polite" hidden>观战学习模式</div>
 
               <div class="controls-spacer" aria-hidden="true"></div>
             </div>
@@ -531,11 +545,17 @@
                 </div>
 
                 <div class="mp-spec-footer">
-                  <label class="mp-spec-speed-field" for="mp-spec-speed">
-                    <span>电脑出牌速度</span>
-                    <input id="mp-spec-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
-                    <strong id="mp-spec-speed-val" class="spec-speed-val">1.5 秒</strong>
-                  </label>
+                  <div class="mp-spec-options">
+                    <label class="mp-spec-speed-field" for="mp-spec-speed">
+                      <span>电脑出牌速度</span>
+                      <input id="mp-spec-speed" class="spec-speed-slider" type="range" min="1" max="3" step="0.5" value="1.5" />
+                      <strong id="mp-spec-speed-val" class="spec-speed-val">1.5 秒</strong>
+                    </label>
+                    <label class="mp-spec-reveal-opt" for="mp-spec-reveal-all">
+                      <input id="mp-spec-reveal-all" type="checkbox" />
+                      <span>显示所有人手牌（全明牌）</span>
+                    </label>
+                  </div>
                   <button id="btn-mp-start-spectator" class="act-btn act-primary" type="button">开启 3 电脑观战学习</button>
                 </div>
               </div>

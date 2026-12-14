@@ -427,3 +427,93 @@ test('3 电脑观战学习模式：支持独立配置三方强度、1-3 秒调�
     db.close();
   }
 });
+
+test('观战模式支持选择显示所有人手牌（全明牌），实时切换且普通联机模式绝不泄露手牌', () => {
+  const db = createDatabase(':memory:');
+  const room = createRoom({ db, aiDelayMs: 5000, trickResetDelayMs: 5000, settleDelayMs: 5000 });
+  try {
+    const liang = db.authenticate('15073160182', '0182').user;
+    const zhang = db.authenticate('13873397756', '7756').user;
+    const sent = [];
+    room.addConnection({ send: (m) => sent.push(m) }, liang);
+    room.addConnection({ send: () => {} }, zhang);
+
+    // 1. 普通联机模式下绝不下发 allHands，且禁止调用 setRevealAll
+    assert.equal(room.sit(liang, 0).ok, true);
+    assert.equal(room.sit(zhang, 1).ok, true);
+    assert.equal(room.startGame(liang.id).ok, true);
+    const mpSnap = room.getSnapshotFor(liang.id);
+    assert.equal(mpSnap.game.revealAllHands, false);
+    assert.equal(mpSnap.game.allHands, null);
+    assert.ok(room.setRevealAll(liang.id, true).error);
+
+    // 回到大厅准备测试观战
+    assert.equal(room.returnToLobby(liang.id).ok, true);
+    assert.equal(room.returnToLobby(zhang.id).ok, true);
+
+    // 2. 开启观战默认不开启全明牌 -> allHands 为 null
+    assert.equal(
+      room.startSpectatorGame(liang.id, {
+        botDifficulties: [1, 2, 3],
+        watchSeat: 0,
+        botSpeedMs: 1500,
+        revealAllHands: false,
+      }).ok,
+      true
+    );
+    const specClosed = room.getSnapshotFor(liang.id);
+    assert.equal(specClosed.game.revealAllHands, false);
+    assert.equal(specClosed.game.allHands, null);
+
+    // 3. 实时开启全明牌 -> 下发三方完整 48 张不重复手牌，且 allHands[0] === myHand
+    assert.equal(room.setRevealAll(liang.id, true).ok, true);
+    const specOpen = room.getSnapshotFor(liang.id);
+    assert.equal(specOpen.game.revealAllHands, true);
+    assert.equal(specOpen.game.allHands.length, 3);
+    assert.deepEqual(
+      specOpen.game.allHands[0].map((c) => c.id),
+      specOpen.game.myHand.map((c) => c.id)
+    );
+    const allIds = new Set(specOpen.game.allHands.flat().map((c) => c.id));
+    assert.equal(allIds.size, 48);
+
+    // 4. 切换观看视角至 2 号座(index 1) -> allHands 同步旋转，relSeat 0 变为原 relSeat 1 的手牌
+    const prevRel1Ids = specOpen.game.allHands[1].map((c) => c.id);
+    assert.equal(room.setWatchSeat(liang.id, 1).ok, true);
+    const specRotated = room.getSnapshotFor(liang.id);
+    assert.equal(specRotated.game.revealAllHands, true);
+    assert.deepEqual(
+      specRotated.game.allHands[0].map((c) => c.id),
+      prevRel1Ids
+    );
+    assert.deepEqual(
+      specRotated.game.myHand.map((c) => c.id),
+      prevRel1Ids
+    );
+
+    // 5. 关闭全明牌 -> allHands 恢复为 null
+    assert.equal(room.setRevealAll(liang.id, false).ok, true);
+    const specOff = room.getSnapshotFor(liang.id);
+    assert.equal(specOff.game.revealAllHands, false);
+    assert.equal(specOff.game.allHands, null);
+
+    // 6. 退出大厅后，直接带 revealAllHands: true 启动观战
+    assert.equal(room.returnToLobby(liang.id).ok, true);
+    assert.equal(
+      room.startSpectatorGame(liang.id, {
+        botDifficulties: [0, 1, 2],
+        watchSeat: 2,
+        botSpeedMs: 1500,
+        revealAllHands: true,
+      }).ok,
+      true
+    );
+    const specDirectOpen = room.getSnapshotFor(liang.id);
+    assert.equal(specDirectOpen.game.revealAllHands, true);
+    assert.equal(specDirectOpen.game.allHands.length, 3);
+    assert.equal(specDirectOpen.game.allHands.flat().length, 48);
+  } finally {
+    room.destroy();
+    db.close();
+  }
+});

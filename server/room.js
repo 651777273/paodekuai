@@ -72,6 +72,7 @@ export function createRoom({
   let botDifficulties = [1, 2, 3];
   let botSpeedMs = DEFAULT_BOT_SPEED_MS;
   const userWatchSeats = new Map(); // userId -> 0 | 1 | 2
+  const userRevealAll = new Map(); // userId -> boolean
 
   // Authoritative match state (absolute seat indices 0, 1, 2)
   let round = 1;
@@ -239,6 +240,7 @@ export function createRoom({
     const myAbsSeat = getSeatIndexByUserId(userId);
     const isSpectating = spectatorMode && phase !== 'lobby';
     const watchAbsSeat = isSpectating ? (userWatchSeats.get(userId) ?? 0) : null;
+    const revealAllHands = isSpectating ? Boolean(userRevealAll.get(userId)) : false;
     const baseSeat = isSpectating ? watchAbsSeat : myAbsSeat >= 0 ? myAbsSeat : 0;
     const humanCount = getHumanCount();
     const toAbs = (rel) => (baseSeat + rel) % 3;
@@ -298,6 +300,11 @@ export function createRoom({
         isSeated: isSpectating ? true : myAbsSeat >= 0,
         myAbsSeat,
         watchAbsSeat,
+        revealAllHands,
+        allHands:
+          isSpectating && revealAllHands
+            ? [0, 1, 2].map((rel) => cloneCards(hands[toAbs(rel)]))
+            : null,
         botSpeedMs,
         botDifficulties: currentBotDiffs,
         round,
@@ -346,6 +353,7 @@ export function createRoom({
     phase = 'lobby';
     spectatorMode = false;
     userWatchSeats.clear();
+    userRevealAll.clear();
     // 保留在线真人座位，清理所有电脑（含接管电脑与观战电脑）与离线座位
     seats = seats.map((s) => (s && s.type === 'human' && s.online ? s : null));
     round = 1;
@@ -701,6 +709,7 @@ export function createRoom({
         if (set.size === 0) {
           userSockets.delete(meta.user.id);
           userWatchSeats.delete(meta.user.id);
+          userRevealAll.delete(meta.user.id);
           const seatIdx = getSeatIndexByUserId(meta.user.id);
           if (seatIdx >= 0) {
             if (phase === 'playing' || phase === 'settled') {
@@ -817,6 +826,7 @@ export function createRoom({
 
       spectatorMode = false;
       userWatchSeats.clear();
+      userRevealAll.clear();
 
       // Automatically fill remaining empty seat(s) with Computer bot(s)
       let botIdx = 0;
@@ -846,7 +856,12 @@ export function createRoom({
 
     startSpectatorGame(
       userId,
-      { botDifficulties: nextDiffs = [1, 2, 3], watchSeat = 0, botSpeedMs: nextSpeed = DEFAULT_BOT_SPEED_MS } = {}
+      {
+        botDifficulties: nextDiffs = [1, 2, 3],
+        watchSeat = 0,
+        botSpeedMs: nextSpeed = DEFAULT_BOT_SPEED_MS,
+        revealAllHands = false,
+      } = {}
     ) {
       if (phase !== 'lobby') {
         return { error: '当前已在对局中' };
@@ -867,8 +882,10 @@ export function createRoom({
       botSpeedMs = clampBotSpeed(nextSpeed);
       spectatorMode = true;
       userWatchSeats.clear();
+      userRevealAll.clear();
       if (userId != null) {
         userWatchSeats.set(userId, wSeat);
+        userRevealAll.set(userId, Boolean(revealAllHands));
       }
 
       // 清理大厅占座，将 3 个座位全部设为电脑并绑定各自强度
@@ -907,6 +924,22 @@ export function createRoom({
         }
       }
       return { ok: true, watchSeat: idx };
+    },
+
+    setRevealAll(userId, revealAll) {
+      if (!spectatorMode || phase === 'lobby') {
+        return { error: '当前未处于观战学习模式' };
+      }
+      const next = Boolean(revealAll);
+      userRevealAll.set(userId, next);
+      const sockets = userSockets.get(userId);
+      if (sockets) {
+        const snap = buildSnapshotFor(userId);
+        for (const ws of sockets) {
+          ws.send(snap);
+        }
+      }
+      return { ok: true, revealAllHands: next };
     },
 
     setBotSpeed(speedMs) {

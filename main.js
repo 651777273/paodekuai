@@ -588,6 +588,7 @@ const dom = {
   btnRestart: document.getElementById('btn-restart'),
   btnSound: document.getElementById('btn-sound'),
   btnRules: document.getElementById('btn-rules'),
+  btnExit: document.getElementById('btn-exit'),
   trainingBar: document.getElementById('training-bar'),
   cardCounter: document.getElementById('card-counter'),
   btnCoachToggle: document.getElementById('btn-coach-toggle'),
@@ -623,6 +624,7 @@ const dom = {
   settlementBody: document.getElementById('settlement-body'),
   settlementFooter: document.getElementById('settlement-footer'),
   modalConfirm: document.getElementById('modal-confirm'),
+  confirmTitle: document.getElementById('confirm-title'),
   confirmMessage: document.getElementById('confirm-message'),
   btnConfirmRestart: document.getElementById('btn-confirm-restart'),
   modalQuiz: document.getElementById('modal-quiz'),
@@ -673,6 +675,8 @@ const dom = {
   spectatorBar: document.getElementById('spectator-bar'),
   spectatorTip: document.getElementById('spectator-tip'),
   specWatchBtns: Array.from(document.querySelectorAll('[data-watch-seat]')),
+  btnSpecRevealAll: document.getElementById('btn-spec-reveal-all'),
+  specRevealLabel: document.getElementById('spec-reveal-label'),
   specLiveSpeed: document.getElementById('spec-live-speed'),
   specLiveSpeedVal: document.getElementById('spec-live-speed-val'),
   btnSpecReturnLobby: document.getElementById('btn-spec-return-lobby'),
@@ -680,12 +684,14 @@ const dom = {
   mpSpecDiffs: [0, 1, 2].map((i) => document.getElementById(`mp-spec-diff-${i}`)),
   mpSpecSpeed: document.getElementById('mp-spec-speed'),
   mpSpecSpeedVal: document.getElementById('mp-spec-speed-val'),
+  mpSpecRevealAll: document.getElementById('mp-spec-reveal-all'),
   btnMpStartSpectator: document.getElementById('btn-mp-start-spectator'),
 };
 
 const state = {
   networkMode: false,
   spectatorMode: false,
+  spectatorRevealAll: false,
   watchAbsSeat: 0,
   botSpeedMs: 1500,
   botDifficulties: [1, 2, 3],
@@ -719,7 +725,10 @@ const state = {
   stampCounter: 0,
   lastPlayerHandSignature: '',
   lastOppSignatures: { 1: '', 2: '' },
+  lastTrickSlotSignatures: ['', '', ''],
+  seenTrickStamps: new Set(),
   lastAvatarSignatures: ['', '', ''],
+  confirmAction: null,
   quiz: {
     correct: 0,
     total: 0,
@@ -1065,6 +1074,7 @@ function startRound(starterSeat) {
   state.trickOwner = null;
   state.passCount = 0;
   state.trickSlots = [null, null, null];
+  resetTrickSlotCache();
   state.resolvingTrick = false;
   state.roundEnded = false;
   state.selectedIds.clear();
@@ -1656,17 +1666,29 @@ function openMatchSettlement(winner, counts, result) {
     }
   } else if (over) {
     dom.settlementFooter.innerHTML = `
+      <button class="act-btn act-secondary" type="button" data-action="exit-lobby">退出大厅</button>
       <button class="act-btn act-primary" type="button" data-action="new-match">再来一场</button>
     `;
+    dom.settlementFooter.querySelector('[data-action="exit-lobby"]')?.addEventListener('click', () => {
+      clearSettlementAutoClose();
+      closeModal();
+      openMultiplayerModal();
+    });
     dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', () => {
       clearSettlementAutoClose();
       startMatch();
     });
   } else {
     dom.settlementFooter.innerHTML = `
+      <button class="act-btn act-secondary" type="button" data-action="exit-lobby">退出大厅</button>
       <button class="act-btn act-secondary" type="button" data-action="new-match">重开整场</button>
       <button class="act-btn act-primary" type="button" data-action="next-round">开始下一局</button>
     `;
+    dom.settlementFooter.querySelector('[data-action="exit-lobby"]')?.addEventListener('click', () => {
+      clearSettlementAutoClose();
+      closeModal();
+      openMultiplayerModal();
+    });
     dom.settlementFooter.querySelector('[data-action="new-match"]')?.addEventListener('click', () => {
       clearSettlementAutoClose();
       startMatch();
@@ -1760,7 +1782,11 @@ function renderSeatHeaders() {
     dom.seats[i].classList.toggle('is-turn', isTurn);
     dom.seats[i].classList.toggle('is-low', count > 0 && count <= 2);
     dom.turnTags[i].hidden = !isTurn;
-    dom.scores[i].innerHTML = `${coinIconMarkup(`hud-${i}`)}<span>${state.scores[i]}</span>`;
+    const scoreStr = String(state.scores[i]);
+    if (dom.scores[i].dataset.scoreVal !== scoreStr) {
+      dom.scores[i].dataset.scoreVal = scoreStr;
+      dom.scores[i].innerHTML = `${coinIconMarkup(`hud-${i}`)}<span>${scoreStr}</span>`;
+    }
     dom.counts[i].textContent = count === 1 ? '报单 1张' : `${count}张`;
     dom.counts[i].classList.toggle('is-danger', count > 0 && count <= 2);
   }
@@ -2138,16 +2164,19 @@ function renderSettlementHistory() {
 }
 
 function renderOpponentHands(force = false) {
-  const revealed = state.mode === 'god';
+  const revealed =
+    state.mode === 'god' ||
+    (state.networkMode && state.spectatorMode && state.spectatorRevealAll);
   renderRoundHistory(force);
   for (const seat of [1, 2]) {
     const hand = state.hands[seat];
-    const sig = `${revealed ? 'G' : 'H'}:${hand.map((c) => c.id).join(',')}`;
+    const canRevealSeat = revealed && hand.every((c) => c && c.r > 0);
+    const sig = `${canRevealSeat ? 'G' : 'H'}:${hand.map((c) => c.id).join(',')}`;
     if (!force && state.lastOppSignatures[seat] === sig) continue;
     state.lastOppSignatures[seat] = sig;
 
     const container = dom.oppHands[seat];
-    container.classList.toggle('is-revealed', revealed);
+    container.classList.toggle('is-revealed', canRevealSeat);
     container.style.setProperty('--n', String(Math.max(1, hand.length)));
 
     if (hand.length === 0) {
@@ -2157,12 +2186,33 @@ function renderOpponentHands(force = false) {
 
     container.innerHTML = hand
       .map((card, idx) => {
-        const svg = revealed ? cardFace(card) : cardBack();
-        const title = revealed ? `${rank(card.r)}${card.s}` : '背面牌';
+        const svg = canRevealSeat ? cardFace(card) : cardBack();
+        const title = canRevealSeat ? `${rank(card.r)}${card.s}` : '背面牌';
         return `<div class="opp-card" style="--i:${idx}" title="${title}">${svg}</div>`;
       })
       .join('');
   }
+}
+
+function resetTrickSlotCache() {
+  state.lastTrickSlotSignatures = ['', '', ''];
+  state.seenTrickStamps.clear();
+  for (let seat = 0; seat < 3; seat++) {
+    const slotEl = dom.playSlots[seat];
+    if (slotEl) {
+      slotEl.innerHTML = '';
+      slotEl.classList.remove('is-active-play', 'is-dim-play', 'is-pass');
+    }
+  }
+}
+
+function getTrickSlotSignature(entry) {
+  if (!entry) return '';
+  if (entry.kind === 'pass') {
+    return `pass:${state.round}:${entry.stamp ?? ''}`;
+  }
+  const ids = (entry.move?.cards || []).map((c) => c.id).join(',');
+  return `play:${state.round}:${entry.stamp ?? ''}:${entry.move?.type || ''}:${ids}`;
 }
 
 function renderTrickSlots() {
@@ -2170,9 +2220,13 @@ function renderTrickSlots() {
     const slotEl = dom.playSlots[seat];
     const entry = state.trickSlots[seat];
     const isOwner = state.trickOwner === seat && entry?.kind === 'play';
+    const sig = getTrickSlotSignature(entry);
 
     if (!entry) {
-      slotEl.innerHTML = '';
+      if (state.lastTrickSlotSignatures[seat] !== '' || slotEl.childElementCount > 0) {
+        state.lastTrickSlotSignatures[seat] = '';
+        slotEl.innerHTML = '';
+      }
       slotEl.classList.remove('is-active-play', 'is-dim-play', 'is-pass');
       continue;
     }
@@ -2180,7 +2234,12 @@ function renderTrickSlots() {
     if (entry.kind === 'pass') {
       slotEl.classList.remove('is-active-play', 'is-dim-play');
       slotEl.classList.add('is-pass');
-      slotEl.innerHTML = `<div class="pass-pill" data-stamp="${entry.stamp}">不出</div>`;
+      if (state.lastTrickSlotSignatures[seat] === sig) continue;
+      state.lastTrickSlotSignatures[seat] = sig;
+      const stampKey = `pass:${state.round}:${entry.stamp ?? ''}`;
+      const seen = state.seenTrickStamps.has(stampKey);
+      state.seenTrickStamps.add(stampKey);
+      slotEl.innerHTML = `<div class="pass-pill${seen ? ' is-static' : ''}" data-stamp="${entry.stamp}">不出</div>`;
       continue;
     }
 
@@ -2188,14 +2247,21 @@ function renderTrickSlots() {
     slotEl.classList.toggle('is-active-play', isOwner);
     slotEl.classList.toggle('is-dim-play', !isOwner);
 
+    if (state.lastTrickSlotSignatures[seat] === sig) continue;
+    state.lastTrickSlotSignatures[seat] = sig;
+
     const cards = entry.move.cards;
     const bombClass = isBombMove(entry.move) ? ' is-bomb' : '';
+    const stampKey = `play:${state.round}:${entry.stamp ?? ''}`;
+    const seen = state.seenTrickStamps.has(stampKey);
+    state.seenTrickStamps.add(stampKey);
+    const staticClass = seen ? ' is-static' : '';
     const cardsHtml = cards
       .map((card, idx) => `<div class="table-card" style="--i:${idx}">${cardFace(card)}</div>`)
       .join('');
 
     slotEl.innerHTML = `
-      <div class="played-group${bombClass}" style="--n:${cards.length}" data-stamp="${entry.stamp}">
+      <div class="played-group${bombClass}${staticClass}" style="--n:${cards.length}" data-stamp="${entry.stamp}">
         <div class="played-cards">${cardsHtml}</div>
         <span class="move-badge">${escapeHtml(entry.move.type)}</span>
       </div>
@@ -2254,6 +2320,7 @@ function updateActionControls() {
   if (state.networkMode && state.spectatorMode) {
     if (dom.actionCluster) dom.actionCluster.hidden = true;
     if (dom.spectatorBar) dom.spectatorBar.hidden = false;
+    if (dom.spectatorTip) dom.spectatorTip.hidden = false;
     dom.btnPlay.disabled = true;
     dom.btnPass.disabled = true;
     dom.btnHint.disabled = true;
@@ -2266,6 +2333,7 @@ function updateActionControls() {
 
   if (dom.actionCluster) dom.actionCluster.hidden = false;
   if (dom.spectatorBar) dom.spectatorBar.hidden = true;
+  if (dom.spectatorTip) dom.spectatorTip.hidden = true;
 
   const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
   const evalRes = evaluateHumanSelection();
@@ -2531,8 +2599,37 @@ function openConfirmRestart() {
     openMultiplayerModal();
     return;
   }
+  if (dom.confirmTitle) dom.confirmTitle.textContent = '重新开始对局';
   dom.confirmMessage.textContent = '确认重新开始整场对局吗？当前局数与所有玩家积分将重置为 500 分。';
+  if (dom.btnConfirmRestart) dom.btnConfirmRestart.textContent = '确认重开';
+  state.confirmAction = startMatch;
   openModal('confirm');
+}
+
+function handleExitClick() {
+  if (state.networkMode && state.spectatorMode) {
+    mpClient.returnToLobby();
+    return;
+  }
+  if (state.networkMode) {
+    if (state.roundEnded || state.matchOver) {
+      mpClient.returnToLobby();
+      return;
+    }
+    if (dom.confirmTitle) dom.confirmTitle.textContent = '退出当前牌局';
+    dom.confirmMessage.textContent =
+      '确认退出当前联机牌局并返回大厅吗？离开后，您剩余的手牌与积分将由电脑接管继续对局。';
+    if (dom.btnConfirmRestart) dom.btnConfirmRestart.textContent = '确认退出';
+    state.confirmAction = () => {
+      closeModal();
+      mpClient.returnToLobby();
+    };
+    openModal('confirm');
+    return;
+  }
+  stopDealAnimation();
+  openMultiplayerModal();
+  showToast(mp.user ? '已退出单机对局，返回联机大厅' : '已退出对局', 2000);
 }
 
 function openModal(name) {
@@ -2662,7 +2759,12 @@ function bindEvents() {
   });
 
   dom.btnRestart.addEventListener('click', openConfirmRestart);
-  dom.btnConfirmRestart.addEventListener('click', startMatch);
+  dom.btnConfirmRestart.addEventListener('click', () => {
+    const fn = state.confirmAction || startMatch;
+    state.confirmAction = null;
+    fn();
+  });
+  dom.btnExit?.addEventListener('click', handleExitClick);
 
   dom.btnSound.addEventListener('click', () => {
     const enabled = sfx.toggle();
@@ -2825,6 +2927,7 @@ function syncDifficultyBadges() {
 function renderSpectatorBar() {
   const isSpec = Boolean(state.networkMode && state.spectatorMode);
   dom.app.dataset.spectating = String(isSpec);
+  dom.app.dataset.specRevealAll = String(isSpec && state.spectatorRevealAll);
 
   const turnTag0 = document.getElementById('turn-tag-0');
   if (turnTag0) {
@@ -2833,6 +2936,7 @@ function renderSpectatorBar() {
 
   if (!dom.spectatorBar) return;
   dom.spectatorBar.hidden = !isSpec;
+  if (dom.spectatorTip) dom.spectatorTip.hidden = !isSpec;
   if (dom.actionCluster) dom.actionCluster.hidden = isSpec;
   if (!isSpec) return;
 
@@ -2846,6 +2950,15 @@ function renderSpectatorBar() {
     btn.textContent = `${SPEC_SEAT_LABELS[absIdx] || `${absIdx + 1}号座`}（${diffLabel}）`;
   });
 
+  if (dom.btnSpecRevealAll) {
+    const active = Boolean(state.spectatorRevealAll);
+    dom.btnSpecRevealAll.classList.toggle('is-active', active);
+    dom.btnSpecRevealAll.setAttribute('aria-pressed', String(active));
+    if (dom.specRevealLabel) {
+      dom.specRevealLabel.textContent = active ? '全员明牌 · 开' : '显示全员手牌';
+    }
+  }
+
   const secStr = (Math.max(1000, Math.min(3000, state.botSpeedMs || 1500)) / 1000).toFixed(1);
   if (dom.specLiveSpeed && document.activeElement !== dom.specLiveSpeed) {
     dom.specLiveSpeed.value = secStr;
@@ -2858,29 +2971,33 @@ function renderSpectatorBar() {
     const watchedName = PLAYERS[0]?.name || SPEC_SEAT_LABELS[state.watchAbsSeat] || '电脑';
     const watchedDiff = DIFFICULTY_LABELS[PLAYERS[0]?.difficulty ?? state.botDifficulties?.[state.watchAbsSeat] ?? 1] || '中等';
     const handCount = state.hands[0]?.length ?? 0;
+    const revealTag = state.spectatorRevealAll ? ' · 全员明牌' : '';
     if (state.roundEnded) {
-      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 本局已结束`;
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）${revealTag} · 本局已结束`;
     } else if (state.turn === 0 && !state.resolvingTrick) {
-      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 当前轮到 TA 出牌（剩余 ${handCount} 张）`;
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）${revealTag} · 当前轮到 TA 出牌（剩余 ${handCount} 张）`;
     } else if (state.resolvingTrick) {
-      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 本轮牌权结算中（剩余 ${handCount} 张）`;
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）${revealTag} · 本轮牌权结算中（剩余 ${handCount} 张）`;
     } else {
       const actorName = PLAYERS[state.turn]?.name || '对手';
-      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）· 剩余 ${handCount} 张 · 正在观察 ${actorName} 出牌`;
+      dom.spectatorTip.textContent = `观战视角：${watchedName}（${watchedDiff}）${revealTag} · 剩余 ${handCount} 张 · 正在观察 ${actorName} 出牌`;
     }
   }
 }
 
 function exitNetworkMode(restartLocal = true) {
   stopDealAnimation();
+  resetTrickSlotCache();
   mp.pendingSnapshot = null;
   mp.pendingEvents = [];
   const wasNetwork = state.networkMode;
   state.networkMode = false;
   state.spectatorMode = false;
+  state.spectatorRevealAll = false;
   state.watchAbsSeat = 0;
   dom.app.dataset.network = 'false';
   dom.app.dataset.spectating = 'false';
+  dom.app.dataset.specRevealAll = 'false';
   mp.lastSettlementKey = '';
   restoreDefaultPlayers();
   syncTakeoverBadges();
@@ -3071,6 +3188,9 @@ function renderMultiplayerLobby() {
   if (dom.mpSpecSpeed) {
     dom.mpSpecSpeed.disabled = inMatch;
   }
+  if (dom.mpSpecRevealAll) {
+    dom.mpSpecRevealAll.disabled = inMatch;
+  }
   if (dom.btnMpStartSpectator) {
     dom.btnMpStartSpectator.disabled = inMatch || !mp.connected;
   }
@@ -3218,6 +3338,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
   const isSpec = Boolean(g.isSpectating);
   state.networkMode = true;
   state.spectatorMode = isSpec;
+  state.spectatorRevealAll = isSpec ? Boolean(g.revealAllHands) : false;
   state.watchAbsSeat = isSpec ? (g.watchAbsSeat ?? 0) : 0;
   if (typeof g.botSpeedMs === 'number') {
     state.botSpeedMs = g.botSpeedMs;
@@ -3228,6 +3349,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
 
   dom.app.dataset.network = 'true';
   dom.app.dataset.spectating = String(isSpec);
+  dom.app.dataset.specRevealAll = String(state.spectatorRevealAll);
   state.mode = 'normal';
   dom.app.dataset.mode = 'normal';
   dom.trainingBar.hidden = true;
@@ -3268,11 +3390,13 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
   const targetHands =
     snap.phase === 'settled' && g.settlement?.remainingHands
       ? g.settlement.remainingHands.map((h) => sortCards(cloneCards(h)))
-      : [
-          sortCards(cloneCards(g.myHand || [])),
-          placeholderCards(1, g.handCounts[1]),
-          placeholderCards(2, g.handCounts[2]),
-        ];
+      : isSpec && g.revealAllHands && Array.isArray(g.allHands) && g.allHands.length === 3
+        ? g.allHands.map((h) => sortCards(cloneCards(h)))
+        : [
+            sortCards(cloneCards(g.myHand || [])),
+            placeholderCards(1, g.handCounts[1]),
+            placeholderCards(2, g.handCounts[2]),
+          ];
 
   resetHints();
 
@@ -3285,6 +3409,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
 
   // 联机开局新发牌事件：播放 6+5+5 发牌动画，结束后自动理牌并回放缓冲消息
   if (isNewDealEvent && snap.phase === 'playing') {
+    resetTrickSlotCache();
     const starterRel = snap.lastEvent.seat ?? g.turn ?? 0;
     const finalStatus = g.statusText || '';
     renderMultiplayerEntryButton();
@@ -3321,7 +3446,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
     handleMultiplayerEventEffects(snap.lastEvent);
   }
 
-  renderAll({ forceHands: true });
+  renderAll({ forceHands: false });
   syncTakeoverBadges();
   syncDifficultyBadges();
   renderSpectatorBar();
@@ -3508,7 +3633,8 @@ function bindMultiplayerEvents() {
     const watchRadio = document.querySelector('input[name="spec-watch-seat"]:checked');
     const watchSeat = Number(watchRadio?.value ?? 0);
     const botSpeedMs = Math.round(Number(dom.mpSpecSpeed?.value ?? 1.5) * 1000);
-    mpClient.startSpectator({ botDifficulties, watchSeat, botSpeedMs });
+    const revealAllHands = Boolean(dom.mpSpecRevealAll?.checked);
+    mpClient.startSpectator({ botDifficulties, watchSeat, botSpeedMs, revealAllHands });
   });
 
   dom.specWatchBtns.forEach((btn) => {
@@ -3517,6 +3643,11 @@ function bindMultiplayerEvents() {
       if (!Number.isInteger(seatIdx) || seatIdx < 0 || seatIdx > 2) return;
       mpClient.setWatchSeat(seatIdx);
     });
+  });
+
+  dom.btnSpecRevealAll?.addEventListener('click', () => {
+    if (!state.networkMode || !state.spectatorMode) return;
+    mpClient.setRevealAll(!state.spectatorRevealAll);
   });
 
   dom.specLiveSpeed?.addEventListener('input', () => {

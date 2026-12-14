@@ -280,17 +280,22 @@ export class MultiplayerClient {
     return this._send({ type: 'start' });
   }
 
-  startSpectator({ botDifficulties, watchSeat, botSpeedMs } = {}) {
+  startSpectator({ botDifficulties, watchSeat, botSpeedMs, revealAllHands = false } = {}) {
     return this._send({
       type: 'start_spectator',
       botDifficulties,
       watchSeat,
       botSpeedMs,
+      revealAllHands: Boolean(revealAllHands),
     });
   }
 
   setWatchSeat(seatIndex) {
     return this._send({ type: 'watch_seat', seatIndex: Number(seatIndex) });
+  }
+
+  setRevealAll(revealAllHands) {
+    return this._send({ type: 'set_reveal_all', revealAllHands: Boolean(revealAllHands) });
   }
 
   setBotSpeed(botSpeedMs) {
