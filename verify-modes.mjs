@@ -62,8 +62,13 @@ async function main() {
     assert.ok(seat1Box.x > seat2Box.x, `#seat-1(${seat1Box.x})应在#seat-2(${seat2Box.x})右侧`);
     assert.equal(await page.locator('.play-slot-right#play-slot-1').count(), 1, '应存在.play-slot-right#play-slot-1');
 
-    // 校验音效开关（静音不增长、再开有试听或选牌有声）
+    // 校验音效开关（先等BGM在开启期启动，弹窗内点击 #mix-master + Escape 静音不增长、再开有试听或选牌有声）
+    await page.waitForTimeout(350);
     await page.locator('#btn-sound').click();
+    await page.locator('#mix-dialog').waitFor({ state: 'visible' });
+    await page.locator('#mix-master').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#mix-dialog').waitFor({ state: 'hidden' });
     await page.waitForTimeout(150);
     const mutedBase = await getAudioCount(page);
 
@@ -77,6 +82,10 @@ async function main() {
     assert.equal(await page.locator('#player-hand .hand-card.is-selected').count(), 0, '点击重选后应清空选中');
 
     await page.locator('#btn-sound').click();
+    await page.locator('#mix-dialog').waitFor({ state: 'visible' });
+    await page.locator('#mix-master').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#mix-dialog').waitFor({ state: 'hidden' });
     await page.waitForTimeout(200);
     let afterUnmute = await getAudioCount(page);
     if (afterUnmute === mutedBase) {
