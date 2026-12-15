@@ -21,7 +21,12 @@ import {
   settleBomb,
   shouldAutoPass,
 } from './engine.js';
-import { mountTable, avatar, cardFace, cardBack } from './art.js';
+import { mountTable, cardFace, cardBack } from './art.js';
+import inkStrategistAvatarUrl from './avatars/ink-strategist.webp?url';
+import azureEgretAvatarUrl from './avatars/azure-egret.webp?url';
+import hiddenSageAvatarUrl from './avatars/hidden-sage.webp?url';
+import playerAvatarUrl from './avatars/player.webp?url';
+import { playBombEffect, clearBombEffect } from './bomb-effect.js';
 import {
   apiLogin,
   apiFetchMe,
@@ -34,9 +39,21 @@ import {
 import { generateVirtualCharacterAvatar } from './avatar-generator.js';
 
 const DEFAULT_PLAYERS = [
-  { seat: 0, name: '我', gender: '男', avatarUrl: '', type: 'human', isBot: false, takenOver: false },
-  { seat: 1, name: '墨棋先生', gender: '男', avatarUrl: '', type: 'bot', isBot: true, takenOver: false },
-  { seat: 2, name: '白鹭算师', gender: '女', avatarUrl: '', type: 'bot', isBot: true, takenOver: false },
+  { seat: 0, name: '我', gender: '男', avatarUrl: '', type: 'human', isBot: false, takenOver: false, botId: '' },
+  { seat: 1, name: '墨棋先生', gender: '男', avatarUrl: '', type: 'bot', isBot: true, takenOver: false, botId: 'bot-1' },
+  { seat: 2, name: '白鹭算师', gender: '女', avatarUrl: '', type: 'bot', isBot: true, takenOver: false, botId: 'bot-2' },
+];
+
+const BOT_AVATAR_BY_ID = {
+  'bot-1': inkStrategistAvatarUrl,
+  'bot-2': azureEgretAvatarUrl,
+  'bot-3': hiddenSageAvatarUrl,
+};
+
+const BOT_AVATAR_BY_NAME = [
+  ['墨棋先生', inkStrategistAvatarUrl],
+  ['白鹭算师', azureEgretAvatarUrl],
+  ['玄机道长', hiddenSageAvatarUrl],
 ];
 
 const PLAYERS = DEFAULT_PLAYERS.map((p) => ({ ...p }));
@@ -108,7 +125,7 @@ const dom = {
   names: [0, 1, 2].map((i) => document.getElementById(`name-${i}`)),
   avatars: [0, 1, 2].map((i) => document.getElementById(`avatar-${i}`)),
   scores: [0, 1, 2].map((i) => document.getElementById(`score-${i}`)),
-  counts: [0, 1, 2].map((i) => document.getElementById(`count-${i}`)),
+  reportSingles: [0, 1, 2].map((i) => document.getElementById(`report-single-${i}`)),
   turnTags: [0, 1, 2].map((i) => document.getElementById(`turn-tag-${i}`)),
   oppHands: {
     1: document.getElementById('opp-hand-1'),
@@ -331,10 +348,14 @@ function clearAutoPass(resetKey = true) {
   }
 }
 
-function getAutoPassTurnKey(hand, lastMove) {
+function getNextSeatCount(seat) {
+  return state.hands[(seat + 1) % 3]?.length ?? 0;
+}
+
+function getAutoPassTurnKey(hand, lastMove, nextCount) {
   const lastIds = (lastMove?.cards || []).map((c) => c.id).join(',');
   const handIds = (hand || []).map((c) => c.id).join(',');
-  return `${state.networkMode ? 'mp' : 'sp'}:${state.round}:${state.turn}:${state.trickOwner}:${state.passCount}:${lastMove?.type || ''}:${lastIds}:${handIds}`;
+  return `${state.networkMode ? 'mp' : 'sp'}:${state.round}:${state.turn}:${state.trickOwner}:${state.passCount}:${nextCount}:${lastMove?.type || ''}:${lastIds}:${handIds}`;
 }
 
 function maybeScheduleAutoPass() {
@@ -346,12 +367,13 @@ function maybeScheduleAutoPass() {
     !state.matchOver &&
     !state.dealing;
   const hand = state.hands[0] || [];
-  if (!myTurn || !state.lastMove || !shouldAutoPass(hand, state.lastMove)) {
+  const nextCount = getNextSeatCount(0);
+  if (!myTurn || !state.lastMove || !shouldAutoPass(hand, state.lastMove, nextCount)) {
     clearAutoPass(true);
     return false;
   }
 
-  const key = getAutoPassTurnKey(hand, state.lastMove);
+  const key = getAutoPassTurnKey(hand, state.lastMove, nextCount);
   if (state.autoPassKey === key) {
     return true;
   }
@@ -373,7 +395,7 @@ function maybeScheduleAutoPass() {
     ) {
       return;
     }
-    if (!shouldAutoPass(state.hands[0] || [], state.lastMove)) return;
+    if (!shouldAutoPass(state.hands[0] || [], state.lastMove, getNextSeatCount(0))) return;
     handleHumanPass();
   };
 
@@ -516,6 +538,7 @@ function spawnDealFlyCard(seat, delayMs) {
 
 function playDealAnimation({ starterSeat = 0, targetHands, finalStatusText, onComplete }) {
   stopDealAnimation();
+  clearBombEffect(document.querySelector('main.stage'));
   const token = dealAnim.token;
   dealAnim.active = true;
   state.dealing = true;
@@ -684,7 +707,8 @@ function evaluateHumanSelection() {
   }
   const canTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
   const hand = state.hands[0] || [];
-  const illegalReason = getIllegalMoveReason(move, hand, state.lastMove);
+  const nextCount = getNextSeatCount(0);
+  const illegalReason = getIllegalMoveReason(move, hand, state.lastMove, nextCount);
   if (illegalReason) {
     return {
       cards,
@@ -737,10 +761,8 @@ function executePlay(seat, move) {
     state.selectedIds.clear();
   }
   resetHints();
-
   if (isBombMove(move)) {
-    sfx.bomb();
-    triggerBombEffect();
+    triggerBombEffect(seat, move.cards);
   } else {
     sfx.play(move, seat);
   }
@@ -758,7 +780,6 @@ function executePlay(seat, move) {
 
   const nextSeat = (seat + 1) % 3;
   state.turn = nextSeat;
-  if (nextSeat === 0) sfx.myTurn();
   const actor = seat === 0 ? '你' : PLAYERS[seat].name;
   const nextLabel = nextSeat === 0 ? '轮到你跟牌' : `轮到 ${PLAYERS[nextSeat].name} 思考…`;
   state.statusText = `${actor}打出 ${move.type} · ${nextLabel}`;
@@ -772,7 +793,7 @@ function executePlay(seat, move) {
 
 function executePass(seat) {
   if (!state.lastMove) return;
-  if (moves(state.hands[seat] || [], state.lastMove).length > 0) return;
+  if (moves(state.hands[seat] || [], state.lastMove, getNextSeatCount(seat)).length > 0) return;
   state.playHistory.push({
     seat,
     action: 'pass',
@@ -805,7 +826,6 @@ function executePass(seat) {
 
   const nextSeat = (seat + 1) % 3;
   state.turn = nextSeat;
-  if (nextSeat === 0) sfx.myTurn();
   const actor = seat === 0 ? '你' : PLAYERS[seat].name;
   const ownerName = state.trickOwner === 0 ? '你' : PLAYERS[state.trickOwner].name;
   state.statusText =
@@ -884,8 +904,9 @@ function queueAiTurn() {
     const hand = state.hands[seat];
     const nextSeat = (seat + 1) % 3;
     const prevSeat = (seat + 2) % 3;
+    const nextCount = getNextSeatCount(seat);
     const remaining = [
-      state.hands[nextSeat].length,
+      nextCount,
       state.hands[prevSeat].length,
     ];
     const context = {
@@ -894,16 +915,17 @@ function queueAiTurn() {
     };
     let chosen = choose(hand, state.lastMove, state.difficulty, remaining, context);
 
-    if (chosen && !validateMoveAgainstHand(chosen, hand, state.lastMove)) {
+    if (chosen && !validateMoveAgainstHand(chosen, hand, state.lastMove, nextCount)) {
       chosen = null;
     }
 
     if (!chosen) {
-      const legal = moves(hand, state.lastMove);
+      const legal = moves(hand, state.lastMove, nextCount);
       if (legal.length > 0) {
         chosen = legal.find((m) => !isBombMove(m)) || legal[0];
       } else if (!state.lastMove && hand.length > 0) {
-        chosen = analyze([hand[hand.length - 1]]);
+        const fallbackCard = nextCount === 1 ? sortCards(hand)[0] : hand[hand.length - 1];
+        chosen = analyze([fallbackCard]);
       }
     }
 
@@ -915,20 +937,22 @@ function queueAiTurn() {
   }, delay);
 }
 
-function validateMoveAgainstHand(move, hand, prev) {
+function validateMoveAgainstHand(move, hand, prev, nextCount) {
   if (!move || !Array.isArray(move.cards) || move.cards.length === 0) return false;
   const handIds = new Set(hand.map((c) => c.id));
   if (!move.cards.every((c) => handIds.has(c.id))) return false;
   const checked = analyze(move.cards);
   if (!checked) return false;
-  return isMoveLegalForHand(checked, hand, prev);
+  return isMoveLegalForHand(checked, hand, prev, nextCount);
 }
 
-function triggerBombEffect() {
-  dom.app.classList.remove('is-bomb-flash');
-  void dom.app.offsetWidth;
-  dom.app.classList.add('is-bomb-flash');
-  window.setTimeout(() => dom.app.classList.remove('is-bomb-flash'), 520);
+function triggerBombEffect(seat = 0, cards = null) {
+  const stage = document.querySelector('main.stage');
+  if (!stage) {
+    sfx.bomb();
+    return;
+  }
+  playBombEffect(stage, seat, () => sfx.bomb(), cards);
 }
 
 function handleHumanPlay() {
@@ -957,7 +981,7 @@ function handleHumanPass() {
     showToast('当前由你领出，必须出牌');
     return;
   }
-  const legal = moves(state.hands[0] || [], state.lastMove);
+  const legal = moves(state.hands[0] || [], state.lastMove, getNextSeatCount(0));
   if (legal.length > 0) {
     const onlyBomb = legal.every(isBombMove);
     showToast(onlyBomb ? '仅剩炸弹可压，必须出炸弹' : '有牌可管必须出牌，不可不出');
@@ -975,16 +999,17 @@ function handleHumanPass() {
 function buildHintCandidates() {
   const hand = state.hands[0];
   const prev = state.lastMove;
-  const remaining = [state.hands[1].length, state.hands[2].length];
+  const nextCount = getNextSeatCount(0);
+  const remaining = [nextCount, state.hands[2].length];
   const coachRes = coach(hand, prev, remaining);
-  const all = moves(hand, prev) || [];
+  const all = moves(hand, prev, nextCount) || [];
 
   const list = [];
   const seenKeys = new Set();
 
   const pushUnique = (mv, dedupeByShape = false) => {
     if (!mv || !mv.cards || mv.cards.length === 0) return;
-    if (!validateMoveAgainstHand(mv, hand, prev)) return;
+    if (!validateMoveAgainstHand(mv, hand, prev, nextCount)) return;
     const idKey = mv.cards
       .map((c) => c.id)
       .sort()
@@ -1363,28 +1388,44 @@ function renderAll({ forceHands = false } = {}) {
   renderTrainingTools();
 }
 
+function resolvePlayerAvatarUrl(player) {
+  if (player?.avatarUrl) {
+    return player.avatarUrl;
+  }
+  if (player?.botId && BOT_AVATAR_BY_ID[player.botId]) {
+    return BOT_AVATAR_BY_ID[player.botId];
+  }
+  const displayName = String(player?.name || player?.nickname || '');
+  if (displayName && (player?.isBot || player?.type === 'bot') && !player?.takenOver) {
+    for (const [label, url] of BOT_AVATAR_BY_NAME) {
+      if (displayName.includes(label)) {
+        return url;
+      }
+    }
+  }
+  return playerAvatarUrl;
+}
+
 function renderPlayerAvatarHtml(player, fallbackSeat = 0) {
-  if (player && player.avatarUrl) {
-    return `<img class="custom-avatar-img" src="${escapeHtml(player.avatarUrl)}" alt="${escapeHtml(player.name || player.nickname || '头像')}" />`;
-  }
-  if (player && player.gender === '女') {
-    return avatar(1);
-  }
-  if (player && player.type === 'bot') {
-    return avatar(fallbackSeat === 1 ? 1 : 2);
-  }
-  return avatar(fallbackSeat);
+  const src = resolvePlayerAvatarUrl(player, fallbackSeat);
+  const alt = player?.name || player?.nickname || '头像';
+  return `<img class="custom-avatar-img" src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />`;
 }
 
 function renderSeatHeaders() {
   for (let i = 0; i < 3; i++) {
-    const isTurn = state.turn === i && !state.roundEnded && !state.resolvingTrick;
+    const isTurn =
+      state.turn === i &&
+      !state.dealing &&
+      !state.resolvingTrick &&
+      !state.roundEnded &&
+      !state.matchOver;
     const count = state.hands[i].length;
     const p = PLAYERS[i];
     if (dom.names[i]) {
       dom.names[i].textContent = p.name;
     }
-    const avSig = `${p.avatarUrl || ''}|${p.gender || ''}|${p.type || ''}|${i}`;
+    const avSig = `${p.avatarUrl || ''}|${p.botId || ''}|${p.name || ''}|${p.gender || ''}|${p.type || ''}|${p.takenOver ? '1' : '0'}|${i}`;
     if (state.lastAvatarSignatures[i] !== avSig) {
       state.lastAvatarSignatures[i] = avSig;
       dom.avatars[i].innerHTML = renderPlayerAvatarHtml(p, i);
@@ -1397,8 +1438,9 @@ function renderSeatHeaders() {
       dom.scores[i].dataset.scoreVal = scoreStr;
       dom.scores[i].innerHTML = `${coinIconMarkup(`hud-${i}`)}<span>${scoreStr}</span>`;
     }
-    dom.counts[i].textContent = count === 1 ? '报单 1张' : `${count}张`;
-    dom.counts[i].classList.toggle('is-danger', count > 0 && count <= 2);
+    if (dom.reportSingles[i]) {
+      dom.reportSingles[i].hidden = state.dealing || count !== 1;
+    }
   }
 }
 
@@ -1881,7 +1923,10 @@ function renderTrickSlots() {
 
 function renderTurnBanner() {
   dom.turnBanner.textContent = state.statusText;
-  dom.turnBanner.classList.toggle('is-player-turn', state.turn === 0 && !state.resolvingTrick && !state.roundEnded);
+  dom.turnBanner.classList.toggle(
+    'is-player-turn',
+    state.turn === 0 && !state.dealing && !state.resolvingTrick && !state.roundEnded && !state.matchOver
+  );
   dom.turnBanner.classList.toggle('is-resolving', state.resolvingTrick);
 }
 
@@ -1949,7 +1994,7 @@ function updateActionControls() {
   const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
   const evalRes = evaluateHumanSelection();
   const hand = state.hands[0] || [];
-  const followMoves = myTurn && state.lastMove ? moves(hand, state.lastMove) : [];
+  const followMoves = myTurn && state.lastMove ? moves(hand, state.lastMove, getNextSeatCount(0)) : [];
   const mustBeat = followMoves.length > 0;
   const onlyBomb = mustBeat && followMoves.every(isBombMove);
   const autoPassing = maybeScheduleAutoPass();
@@ -2202,6 +2247,7 @@ function handleExitClick() {
     return;
   }
   stopDealAnimation();
+  clearBombEffect(document.querySelector('main.stage'));
   openMultiplayerModal();
   showToast(mp.user ? '已退出单机对局，返回联机大厅' : '已退出对局', 2000);
 }
@@ -2544,6 +2590,7 @@ function renderSpectatorBar() {
 
 function exitNetworkMode(restartLocal = true) {
   stopDealAnimation();
+  clearBombEffect(document.querySelector('main.stage'));
   resetTrickSlotCache();
   mp.pendingSnapshot = null;
   mp.pendingEvents = [];
@@ -2804,16 +2851,13 @@ function handleMultiplayerEventEffects(ev) {
       break;
     case 'play':
       if (ev.isBomb) {
-        sfx.bomb();
-        triggerBombEffect();
+        triggerBombEffect(ev.seat ?? 0, ev.move?.cards);
       } else if (ev.move) {
         sfx.play(ev.move, ev.seat ?? 0);
       }
-      if (ev.nextSeat === 0) sfx.myTurn();
       break;
     case 'pass':
       sfx.pass();
-      if (ev.nextSeat === 0) sfx.myTurn();
       break;
     case 'trick-clear':
       sfx.trickClear(ev.leader ?? 0);
@@ -2917,6 +2961,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
       PLAYERS[i].name = p.nickname;
       PLAYERS[i].gender = p.gender;
       PLAYERS[i].avatarUrl = p.avatarUrl || '';
+      PLAYERS[i].botId = p.botId || '';
       PLAYERS[i].type = p.type;
       PLAYERS[i].isBot = Boolean(p.isBot || p.type === 'bot');
       PLAYERS[i].takenOver = Boolean(p.takenOver);
@@ -3242,7 +3287,7 @@ function init() {
   // 音频控制按钮与混音弹窗已在事件绑定阶段由 initAudioMixer 同步初始化
 
   for (let i = 0; i < 3; i++) {
-    dom.avatars[i].innerHTML = avatar(i);
+    dom.avatars[i].innerHTML = renderPlayerAvatarHtml(PLAYERS[i], i);
   }
 
   try {

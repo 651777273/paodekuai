@@ -45,13 +45,13 @@ function cloneMove(move) {
   };
 }
 
-function validateMoveAgainstHand(move, hand, prev) {
+function validateMoveAgainstHand(move, hand, prev, nextCount) {
   if (!move || !Array.isArray(move.cards) || move.cards.length === 0) return false;
   const handIds = new Set(hand.map((c) => c.id));
   if (!move.cards.every((c) => handIds.has(c.id))) return false;
   const checked = analyze(move.cards);
   if (!checked) return false;
-  return isMoveLegalForHand(checked, hand, prev);
+  return isMoveLegalForHand(checked, hand, prev, nextCount);
 }
 
 export function createRoom({
@@ -478,7 +478,8 @@ export function createRoom({
 
   function executePass(seat) {
     if (!lastMove) return false;
-    if (moves(hands[seat] || [], lastMove).length > 0) return false;
+    const nextCount = hands[(seat + 1) % 3].length;
+    if (moves(hands[seat] || [], lastMove, nextCount).length > 0) return false;
 
     trickSlots[seat] = {
       kind: 'pass',
@@ -648,7 +649,8 @@ export function createRoom({
       const hand = hands[seat];
       const nextSeat = (seat + 1) % 3;
       const prevSeat = (seat + 2) % 3;
-      const remaining = [hands[nextSeat].length, hands[prevSeat].length];
+      const nextCount = hands[nextSeat].length;
+      const remaining = [nextCount, hands[prevSeat].length];
       const context = {
         oppHands: [hands[nextSeat], hands[prevSeat]],
         scores: [scores[seat], scores[nextSeat], scores[prevSeat]],
@@ -656,16 +658,17 @@ export function createRoom({
       const seatDiff = seats[seat]?.difficulty ?? difficulty;
       let chosen = choose(hand, lastMove, seatDiff, remaining, context);
 
-      if (chosen && !validateMoveAgainstHand(chosen, hand, lastMove)) {
+      if (chosen && !validateMoveAgainstHand(chosen, hand, lastMove, nextCount)) {
         chosen = null;
       }
 
       if (!chosen) {
-        const legal = moves(hand, lastMove);
+        const legal = moves(hand, lastMove, nextCount);
         if (legal.length > 0) {
           chosen = legal.find((m) => !isBombMove(m)) || legal[0];
         } else if (!lastMove && hand.length > 0) {
-          chosen = analyze([hand[hand.length - 1]]);
+          const fallbackCard = nextCount === 1 ? sortCards(hand)[0] : hand[hand.length - 1];
+          chosen = analyze([fallbackCard]);
         }
       }
 
@@ -979,7 +982,8 @@ export function createRoom({
       if (!move) {
         return { error: '所选牌不是合法牌型' };
       }
-      const illegalReason = getIllegalMoveReason(move, hand, lastMove);
+      const nextCount = hands[(seat + 1) % 3].length;
+      const illegalReason = getIllegalMoveReason(move, hand, lastMove, nextCount);
       if (illegalReason) {
         return { error: illegalReason };
       }
@@ -1001,7 +1005,8 @@ export function createRoom({
       if (!lastMove) {
         return { error: '当前由你领出，必须出牌' };
       }
-      const legal = moves(hands[seat] || [], lastMove);
+      const nextCount = hands[(seat + 1) % 3].length;
+      const legal = moves(hands[seat] || [], lastMove, nextCount);
       if (legal.length > 0) {
         const onlyBomb = legal.every(isBombMove);
         return {

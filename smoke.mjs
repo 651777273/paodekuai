@@ -47,7 +47,19 @@ async function run() {
     assert.equal(initHand.length, 16, `初始玩家手牌应为16张，实际为 ${initHand.length}`);
     assert.equal(await page.locator('#opp-hand-1 .opp-card').count(), 16, '右家初始应为16张');
     assert.equal(await page.locator('#opp-hand-2 .opp-card').count(), 16, '左家初始应为16张');
-    assert.ok((await page.locator('#count-0').textContent()).includes('16'), '#count-0 应显示16');
+    for (const seat of [0, 1, 2]) {
+      assert.equal(
+        await page.locator(`#report-single-${seat}`).isHidden(),
+        true,
+        `16张牌时 #report-single-${seat} 应保持隐藏`
+      );
+      const seatHeaderText = (await page.locator(`#seat-${seat} .seat-meta`).textContent()) || '';
+      assert.doesNotMatch(
+        seatHeaderText,
+        /\d+\s*张/,
+        `#seat-${seat} 头部不应显示数字张数文案，实际为: ${seatHeaderText.trim()}`
+      );
+    }
 
     await page.screenshot({ path: path.join(QA_DIR, '01-desktop-1440x900.png') });
 

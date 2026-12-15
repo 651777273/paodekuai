@@ -173,7 +173,7 @@
                   </div>
                   <div class="seat-stats">
                     <span class="score-chip" id="score-2"></span>
-                    <span class="count-chip" id="count-2">16张</span>
+                    <span class="report-single" id="report-single-2" hidden>报单</span>
                   </div>
                 </div>
               </div>
@@ -186,13 +186,13 @@
                 <div class="avatar-frame" id="avatar-1"></div>
                 <div class="seat-meta">
                   <div class="seat-name-row">
-                    <span class="turn-tag" id="turn-tag-1" hidden>出牌中</span>
-                    <span class="seat-role">下家</span>
                     <span class="seat-name" id="name-1">墨棋先生</span>
+                    <span class="seat-role">下家</span>
+                    <span class="turn-tag" id="turn-tag-1" hidden>出牌中</span>
                   </div>
                   <div class="seat-stats">
-                    <span class="count-chip" id="count-1">16张</span>
                     <span class="score-chip" id="score-1"></span>
+                    <span class="report-single" id="report-single-1" hidden>报单</span>
                   </div>
                 </div>
               </div>
@@ -220,7 +220,7 @@
                   </div>
                   <div class="seat-stats">
                     <span class="score-chip" id="score-0"></span>
-                    <span class="count-chip" id="count-0">16张</span>
+                    <span class="report-single" id="report-single-0" hidden>报单</span>
                   </div>
                 </div>
               </div>
@@ -312,6 +312,7 @@
                 <li><strong>飞机</strong>：2 个连续三张带 4 张（共 10 张）或 3 个连续三张带 6 张（共 15 张）；机身 3~A 不可含 2，副牌任意（可成对、可散、可含 2，不可用机身点数补副牌），多种解读取最高合法机身，仅同长度比机身最高点，炸弹可压。</li>
                 <li><strong>炸弹</strong>：仅四张同点 3~K（3333 最小，KKKK 为全游戏最大牌），可压制所有非炸弹（含单张 2），炸弹仅能由更大的炸弹压制。</li>
                 <li><strong>跟牌与过牌</strong>：非炸弹须同牌型同张数且点数更大；实行<strong>能管必管</strong>（含需拆牌或仅剩炸弹可压），完全无牌可管才可「不出」，连续两家不出后由最后出牌者重新领出。</li>
+                <li><strong>下家报单顶大</strong>：当逆时针下家只剩 1 张牌时，若打单张，必须打手中点数最大的单牌（相同点数可任选花色，包括从对子等牌型中拆出）；也可出其他符合当前局面的牌型，跟牌依然能管必管。</li>
               </ul>
             </div>
             <div class="rule-block">

@@ -546,3 +546,136 @@ describe('严禁随意拆炸弹跟牌（困难 AI 与提示）', () => {
     assert.notEqual(coachPick.move.type === '对子' && coachPick.move.high === 6, true, '提示不应拆炸弹 6666 出对 6');
   });
 });
+
+describe('下家报单必须出最大单张规则（nextCount === 1）', () => {
+  it('领出与跟牌时仅允许手牌最高点数出单，含同点不同花色与对子中的牌，其它合法牌型不受影响', () => {
+    const leadHand = cards('3♠', '5♠', '5♥', 'K♠', 'K♥');
+    const leadMoves = moves(leadHand, null, 1);
+    assert.deepEqual(
+      leadMoves.filter(m => m.type === '单张').map(m => m.high),
+      [13]
+    );
+    assert.ok(leadMoves.some(m => m.type === '对子' && m.high === 5));
+    assert.ok(leadMoves.some(m => m.type === '对子' && m.high === 13));
+
+    for (const id of ['K♠', 'K♥']) {
+      const m = analyze(cards(id));
+      assert.equal(isMoveLegalForHand(m, leadHand, null, 1), true);
+      assert.equal(getIllegalMoveReason(m, leadHand, null, 1), '');
+    }
+    for (const id of ['3♠', '5♠']) {
+      const m = analyze(cards(id));
+      assert.equal(isMoveLegalForHand(m, leadHand, null, 1), false);
+      assert.ok(getIllegalMoveReason(m, leadHand, null, 1).length > 0);
+    }
+
+    const pair5 = analyze(cards('5♠', '5♥'));
+    assert.equal(isMoveLegalForHand(pair5, leadHand, null, 1), true);
+    assert.equal(getIllegalMoveReason(pair5, leadHand, null, 1), '');
+    const prevPair4 = analyze(cards('4♠', '4♥'));
+    assert.equal(isMoveLegalForHand(pair5, leadHand, prevPair4, 1), true);
+    assert.ok(moves(leadHand, prevPair4, 1).some(m => m.type === '对子' && m.high === 5));
+
+    const followHand = cards('4♠', '4♥', '4♣', '4♦', '9♠', 'K♠', 'K♥');
+    const prevSingle6 = analyze(cards('6♦'));
+    const followMoves = moves(followHand, prevSingle6, 1);
+    assert.deepEqual(
+      followMoves.filter(m => m.type === '单张').map(m => m.high),
+      [13]
+    );
+    assert.ok(followMoves.some(m => m.type === '炸弹' && m.high === 4));
+
+    const lesserSingle9 = analyze(cards('9♠'));
+    assert.equal(beats(lesserSingle9, prevSingle6), true);
+    assert.equal(isMoveLegalForHand(lesserSingle9, followHand, prevSingle6, 1), false);
+    assert.ok(getIllegalMoveReason(lesserSingle9, followHand, prevSingle6, 1).length > 0);
+
+    for (const id of ['K♠', 'K♥']) {
+      const m = analyze(cards(id));
+      assert.equal(isMoveLegalForHand(m, followHand, prevSingle6, 1), true);
+      assert.equal(getIllegalMoveReason(m, followHand, prevSingle6, 1), '');
+    }
+    const bomb4 = analyze(cards('4♠', '4♥', '4♣', '4♦'));
+    assert.equal(isMoveLegalForHand(bomb4, followHand, prevSingle6, 1), true);
+    assert.equal(getIllegalMoveReason(bomb4, followHand, prevSingle6, 1), '');
+
+    assert.deepEqual(
+      moves(leadHand, null, 2).filter(m => m.type === '单张').map(m => m.high),
+      [3, 5, 13]
+    );
+    assert.equal(isMoveLegalForHand(analyze(cards('3♠')), leadHand, null, 2), true);
+    assert.equal(getIllegalMoveReason(analyze(cards('3♠')), leadHand, null, 2), '');
+    assert.deepEqual(
+      moves(followHand, prevSingle6, 2).filter(m => m.type === '单张').map(m => m.high),
+      [9, 13]
+    );
+    assert.equal(isMoveLegalForHand(lesserSingle9, followHand, prevSingle6, 2), true);
+    assert.equal(getIllegalMoveReason(lesserSingle9, followHand, prevSingle6, 2), '');
+  });
+
+  it('choose(0/1/2/3) 与 coach() 依据 remaining[0] 遵守报单顶大约束', () => {
+    const prevOpp = cards('3♠', '4♠', '5♠', '10♠', 'J♠');
+    const cheatCtx = {
+      oppHands: [cards('8♦'), prevOpp],
+      scores: [500, 500, 500],
+    };
+
+    const followHand = cards('7♠', '9♥', 'K♠', 'K♥');
+    const prevSingle6 = analyze(cards('6♦'));
+    for (const level of [0, 1, 2, 3]) {
+      const m = choose(followHand, prevSingle6, level, [1, 5], level === 3 ? cheatCtx : null);
+      assert.ok(m);
+      assert.equal(m.type, '单张');
+      assert.equal(m.high, 13);
+      assert.equal(isMoveLegalForHand(m, followHand, prevSingle6, 1), true);
+    }
+    const followCoach = coach(followHand, prevSingle6, [1, 5]);
+    assert.ok(followCoach.move);
+    assert.equal(followCoach.move.type, '单张');
+    assert.equal(followCoach.move.high, 13);
+    assert.equal(isMoveLegalForHand(followCoach.move, followHand, prevSingle6, 1), true);
+
+    const leadSingles = cards('7♠', '9♥', 'Q♣', 'A♠');
+    for (const level of [0, 1, 2, 3]) {
+      const m = choose(leadSingles, null, level, [1, 5], level === 3 ? cheatCtx : null);
+      assert.ok(m);
+      assert.equal(m.type, '单张');
+      assert.equal(m.high, 14);
+      assert.equal(isMoveLegalForHand(m, leadSingles, null, 1), true);
+    }
+    const leadCoach = coach(leadSingles, null, [1, 5]);
+    assert.ok(leadCoach.move);
+    assert.equal(leadCoach.move.type, '单张');
+    assert.equal(leadCoach.move.high, 14);
+    assert.equal(isMoveLegalForHand(leadCoach.move, leadSingles, null, 1), true);
+
+    const leadMixed = cards('3♠', '5♠', '5♥', 'K♠', 'K♥');
+    const mixedCtx = {
+      oppHands: [cards('4♦'), cards('6♠', '7♠', '8♠', '9♠', '10♠')],
+      scores: [500, 500, 500],
+    };
+    for (const level of [0, 1, 2, 3]) {
+      const runs = level === 0 ? 12 : 1;
+      for (let i = 0; i < runs; i++) {
+        const m = choose(leadMixed, null, level, [1, 5], level === 3 ? mixedCtx : null);
+        assert.ok(m);
+        assert.equal(isMoveLegalForHand(m, leadMixed, null, 1), true);
+        if (m.type === '单张') assert.equal(m.high, 13);
+      }
+    }
+    const mixedCoach = coach(leadMixed, null, [1, 5]);
+    assert.ok(mixedCoach.move);
+    assert.equal(isMoveLegalForHand(mixedCoach.move, leadMixed, null, 1), true);
+    if (mixedCoach.move.type === '单张') assert.equal(mixedCoach.move.high, 13);
+
+    const nonNext1Med = choose(leadSingles, prevSingle6, 1, [5, 1]);
+    const nonNext1Hard = choose(leadSingles, prevSingle6, 2, [5, 1]);
+    const nonNext1Coach = coach(leadSingles, prevSingle6, [5, 1]);
+    assert.equal(nonNext1Med.type, '单张');
+    assert.equal(nonNext1Med.high, 7);
+    assert.equal(nonNext1Hard.type, '单张');
+    assert.equal(nonNext1Hard.high, 7);
+    assert.equal(nonNext1Coach.move.type, '单张');
+    assert.equal(nonNext1Coach.move.high, 7);
+  });
+});

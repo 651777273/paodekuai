@@ -220,12 +220,15 @@ export function beats(move, prev) {
   );
 }
 
-export function getIllegalMoveReason(move, hand, prev = null) {
+export function getIllegalMoveReason(move, hand, prev = null, nextCount = null) {
   if (!move || !Array.isArray(move.cards) || move.cards.length === 0) {
     return '所选牌不是合法牌型';
   }
   if (!Array.isArray(hand) || hand.length === 0) {
     return '当前手牌为空';
+  }
+  if (nextCount === 1 && move.type === '单张' && hand.some(card => card.r > move.high)) {
+    return '下家已报单，出单张必须打手中最大的单牌';
   }
   if (move.type === '三张') {
     if (prev) {
@@ -249,8 +252,8 @@ export function getIllegalMoveReason(move, hand, prev = null) {
   return '';
 }
 
-export function isMoveLegalForHand(move, hand, prev = null) {
-  return getIllegalMoveReason(move, hand, prev) === '';
+export function isMoveLegalForHand(move, hand, prev = null, nextCount = null) {
+  return getIllegalMoveReason(move, hand, prev, nextCount) === '';
 }
 
 function collectRuns(validRanks, minLen, exactLen, minHigh, byRank, takeCount, type) {
@@ -306,10 +309,11 @@ function collectThreeWithTwo(byRank, ranksAsc, minHigh) {
   return out;
 }
 
-export function moves(hand, prev = null) {
+export function moves(hand, prev = null, nextCount = null) {
   if (!Array.isArray(hand) || hand.length === 0) return [];
   const byRank = groupByRank(hand);
   const ranksAsc = [...byRank.keys()].sort((a, b) => a - b);
+  const singleRanks = nextCount === 1 ? ranksAsc.slice(-1) : ranksAsc;
   const out = [];
 
   const addBombs = minHigh => {
@@ -321,7 +325,7 @@ export function moves(hand, prev = null) {
   };
 
   if (!prev) {
-    for (const r of ranksAsc) {
+    for (const r of singleRanks) {
       out.push({ cards: [byRank.get(r)[0]], type: '单张', high: r });
     }
     for (const r of ranksAsc) {
@@ -363,7 +367,7 @@ export function moves(hand, prev = null) {
 
   // 跟牌阶段严禁出「三张」或「三带一」
   if (prev.type === '单张') {
-    for (const r of ranksAsc) {
+    for (const r of singleRanks) {
       if (r > prev.high) out.push({ cards: [byRank.get(r)[0]], type: '单张', high: r });
     }
   } else if (prev.type === '对子') {
@@ -826,7 +830,7 @@ function findBestWinningChain(hand, oppHands, scores, budget = { nodes: 0, maxNo
   budget.nodes += 1;
 
   const oppCounts = [0, oppHands[0].length, oppHands[1].length];
-  const allMoves = moves(hand, null);
+  const allMoves = moves(hand, null, oppHands[0].length);
   let best = null;
 
   const directWins = allMoves.filter(m => m.cards.length === hand.length);
@@ -972,7 +976,7 @@ function simulateEndgameMove(firstMove, hand, nextHand, prevHand, scores) {
     const curHand = simHands[turn];
     const nIdx = (turn + 1) % 3;
     const pIdx = (turn + 2) % 3;
-    const legal = moves(curHand, lastMove);
+    const legal = moves(curHand, lastMove, simHands[nIdx].length);
 
     if (legal.length === 0) {
       passes += 1;
@@ -1407,15 +1411,19 @@ function chooseCheat(hand, prev, legal, remaining, context) {
 
 export function choose(hand, prev = null, level = 1, remaining = [16, 16], context = null) {
   if (!Array.isArray(hand) || hand.length === 0) return null;
-  const legal = moves(hand, prev);
-  if (legal.length === 0) return null;
   const rem = Array.isArray(remaining) && remaining.length >= 2 ? remaining : [16, 16];
+  const legal = moves(hand, prev, rem[0]);
+  if (legal.length === 0) return null;
 
   let picked = null;
   if (level === 0) picked = chooseEasy(hand, prev, legal);
   else if (level >= 3) picked = chooseCheat(hand, prev, legal, rem, context);
   else if (level === 2) picked = chooseHard(hand, prev, legal, rem);
   else picked = chooseMedium(hand, prev, legal, rem);
+
+  if (picked && !isMoveLegalForHand(picked, hand, prev, rem[0])) {
+    picked = null;
+  }
 
   return picked || legal[0];
 }
@@ -1451,9 +1459,9 @@ function fmtMove(move) {
 }
 
 export function coach(hand, prev = null, remaining = [16, 16]) {
-  const legal = moves(hand, prev);
   const remCounts = Array.isArray(remaining) && remaining.length >= 2 ? remaining : [16, 16];
   const [nextCount, prevCount] = remCounts;
+  const legal = moves(hand, prev, nextCount);
   const minOpp = Math.min(nextCount, prevCount);
 
   if (legal.length === 0) {
@@ -1512,7 +1520,7 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
     if (nextCount === 1 && move.type === '单张') {
       return {
         move,
-        reason: `下家已报单且手牌只能出单张，必须顶出大单${fmtMove(move)}全力拦截。`
+        reason: `下家已报单，按报单顶大规则出单张必须打手中最大单牌，出${fmtMove(move)}全力拦截。`
       };
     }
     if (move.type === '三带二') {
@@ -1557,7 +1565,7 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
   if (prev.type === '单张' && nextCount === 1) {
     return {
       move,
-      reason: `下家仅剩1张牌，用${fmtMove(move)}高位顶牌拦截，避免放走下家。`
+      reason: `下家已报单，按报单顶大规则跟单张必须打手中最大单牌，用${fmtMove(move)}顶牌拦截。`
     };
   }
 
@@ -1572,11 +1580,11 @@ export function coach(hand, prev = null, remaining = [16, 16]) {
  * 1) 手牌张数少于当前桌面牌型张数，且无炸弹等任何合法可管牌型；
  * 2) 仅剩 1 张手牌，且要不起当前桌面牌型。
  */
-export function shouldAutoPass(hand, lastMove) {
+export function shouldAutoPass(hand, lastMove, nextCount = null) {
   if (!Array.isArray(hand) || hand.length === 0) return false;
   if (!lastMove || !Array.isArray(lastMove.cards) || lastMove.cards.length === 0) return false;
   const fewerThanCurrent = hand.length < lastMove.cards.length;
   const singleCardLeft = hand.length === 1;
   if (!fewerThanCurrent && !singleCardLeft) return false;
-  return moves(hand, lastMove).length === 0;
+  return moves(hand, lastMove, nextCount).length === 0;
 }

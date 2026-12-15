@@ -4,6 +4,11 @@ const SOUND_ICON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="no
 
 const NOTE_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
 
+const NEXT_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>`;
+
+const SHUFFLE_VALUE = 'shuffle';
+const FALLBACK_TRACK = { id: 'coffee-house', title: 'Coffee House Bump', artist: 'OatCog' };
+
 function clampPercent(val) {
   const n = Math.round(Number(val));
   if (!Number.isFinite(n)) return 0;
@@ -24,7 +29,6 @@ function createMixerDialog() {
       <header class="mix-header">
         <div class="mix-title-wrap">
           <h2 id="mix-dialog-title" class="mix-title">声音设置</h2>
-          <span class="mix-subtitle">《玉竹小调》· D调茶馆爵士</span>
         </div>
         <button type="button" id="mix-close" class="mix-close" aria-label="关闭声音设置" title="关闭">✕</button>
       </header>
@@ -47,6 +51,29 @@ function createMixerDialog() {
             <output id="mix-music-val" for="mix-music" class="mix-val">0%</output>
           </div>
           <input id="mix-music" class="mix-range" type="range" min="0" max="100" step="1" value="0" />
+        </div>
+
+        <div class="mix-track-box">
+          <div class="mix-control-head">
+            <label for="mix-track" class="mix-label">背景曲目</label>
+            <span id="mix-track-mode" class="mix-mode-badge">单曲循环</span>
+          </div>
+          <div class="mix-track-row">
+            <div class="mix-select-wrap">
+              <select id="mix-track" class="mix-select" aria-label="选择背景音乐曲目"></select>
+              <svg class="mix-select-caret" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <button type="button" id="mix-skip" class="mix-skip-btn" aria-label="切换下一首随机曲目" title="下一首" hidden>
+              ${NEXT_ICON_SVG}
+              <span>下一首</span>
+            </button>
+          </div>
+          <div class="mix-now-row">
+            <span class="mix-now-label">当前曲目</span>
+            <span id="mix-now" class="mix-now" aria-live="polite">Coffee House Bump · OatCog</span>
+          </div>
         </div>
 
         <div class="mix-control">
@@ -101,10 +128,52 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
   const masterState = dialog.querySelector('#mix-master-state');
   const rangeMusic = dialog.querySelector('#mix-music');
   const valMusic = dialog.querySelector('#mix-music-val');
+  const selectTrack = dialog.querySelector('#mix-track');
+  const trackModeBadge = dialog.querySelector('#mix-track-mode');
+  const btnSkip = dialog.querySelector('#mix-skip');
+  const nowPlaying = dialog.querySelector('#mix-now');
   const rangeEffects = dialog.querySelector('#mix-effects');
   const valEffects = dialog.querySelector('#mix-effects-val');
 
   let lastTrigger = null;
+  let lastOptionsKey = '';
+
+  function getTrackList() {
+    if (Array.isArray(sfx.tracks) && sfx.tracks.length > 0) {
+      return sfx.tracks;
+    }
+    return [FALLBACK_TRACK];
+  }
+
+  function ensureTrackOptions() {
+    if (!selectTrack) return;
+    const tracks = getTrackList();
+    const key = tracks.map((t) => `${t.id}:${t.title}`).join('|');
+    if (key === lastOptionsKey && selectTrack.options.length === tracks.length + 1) {
+      return;
+    }
+    lastOptionsKey = key;
+    selectTrack.innerHTML = '';
+
+    for (const track of tracks) {
+      const opt = document.createElement('option');
+      opt.value = track.id;
+      opt.textContent = track.title || track.id;
+      selectTrack.appendChild(opt);
+    }
+
+    const shuffleOpt = document.createElement('option');
+    shuffleOpt.value = SHUFFLE_VALUE;
+    shuffleOpt.textContent = '随机播放';
+    selectTrack.appendChild(shuffleOpt);
+  }
+
+  function formatTrackDisplay(track) {
+    const t = track || FALLBACK_TRACK;
+    const title = t.title || FALLBACK_TRACK.title;
+    const artist = t.artist || '';
+    return artist ? `${title} · ${artist}` : title;
+  }
 
   function updateRangeFill(input, value) {
     input.style.setProperty('--mix-pct', `${value}%`);
@@ -114,6 +183,10 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
     const enabled = Boolean(sfx.enabled);
     const music = clampPercent(sfx.music);
     const effects = clampPercent(sfx.effects);
+    const selectedTrack = typeof sfx.track === 'string' && sfx.track ? sfx.track : FALLBACK_TRACK.id;
+    const isShuffle = Boolean(sfx.isShuffle || selectedTrack === SHUFFLE_VALUE);
+    const activeTrack = sfx.currentTrack || sfx.activeTrack || FALLBACK_TRACK;
+    const activeLabel = formatTrackDisplay(activeTrack);
 
     if (btnSound) {
       btnSound.classList.toggle('is-active', enabled);
@@ -156,6 +229,25 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
     }
     if (valMusic) {
       valMusic.textContent = `${music}%`;
+    }
+
+    if (selectTrack) {
+      ensureTrackOptions();
+      if (selectTrack.value !== selectedTrack) {
+        selectTrack.value = selectedTrack;
+      }
+    }
+    if (trackModeBadge) {
+      trackModeBadge.textContent = isShuffle ? '随机轮播' : '单曲循环';
+      trackModeBadge.classList.toggle('is-shuffle', isShuffle);
+    }
+    if (btnSkip) {
+      btnSkip.hidden = !isShuffle;
+      btnSkip.setAttribute('aria-hidden', String(!isShuffle));
+    }
+    if (nowPlaying) {
+      nowPlaying.textContent = activeLabel;
+      nowPlaying.title = activeLabel;
     }
 
     if (rangeEffects) {
@@ -237,6 +329,26 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
     });
   }
 
+  if (selectTrack && !selectTrack.dataset.mixBound) {
+    selectTrack.dataset.mixBound = '1';
+    selectTrack.addEventListener('change', () => {
+      if (typeof sfx.setTrack === 'function') {
+        sfx.setTrack(selectTrack.value);
+      }
+      syncUI();
+    });
+  }
+
+  if (btnSkip && !btnSkip.dataset.mixBound) {
+    btnSkip.dataset.mixBound = '1';
+    btnSkip.addEventListener('click', () => {
+      if (typeof sfx.nextTrack === 'function') {
+        sfx.nextTrack();
+      }
+      syncUI();
+    });
+  }
+
   if (rangeEffects && !rangeEffects.dataset.mixBound) {
     rangeEffects.dataset.mixBound = '1';
     rangeEffects.addEventListener('input', () => {
@@ -249,6 +361,15 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
       if (sfx.enabled && sfx.effects > 0 && typeof sfx.select === 'function') {
         sfx.select();
       }
+    });
+  }
+
+  if (typeof sfx.onStateChange === 'function') {
+    if (typeof dialog._mixUnsub === 'function') {
+      dialog._mixUnsub();
+    }
+    dialog._mixUnsub = sfx.onStateChange(() => {
+      syncUI();
     });
   }
 
@@ -279,13 +400,18 @@ export function initAudioMixer({ sfx, btnSound, showToast } = {}) {
         }
         const tag = e.target && e.target.tagName;
         const isRange = tag === 'INPUT' && e.target.type === 'range';
-        if (isRange && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End')) {
+        const isSelect = tag === 'SELECT';
+        if ((isRange || isSelect) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End')) {
+          e.stopPropagation();
+          return;
+        }
+        if (isSelect && (e.key === 'Enter' || e.key === ' ')) {
           e.stopPropagation();
           return;
         }
         e.stopPropagation();
         e.stopImmediatePropagation();
-        if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'INPUT') {
+        if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'SELECT') {
           e.preventDefault();
         }
       },
