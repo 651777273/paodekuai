@@ -321,7 +321,7 @@
             </div>
             <div class="rule-block">
               <h3>模式与操作</h3>
-              <p>手牌支持<strong>单击选牌</strong>与<strong>按住横向滑动连选</strong>。快捷键：<kbd>Enter</kbd> / <kbd>Space</kbd> 出牌，<kbd>H</kbd> 提示，<kbd>P</kbd> 不出（仅无牌可管时可用，有牌必管时禁用），<kbd>Esc</kbd> 清空选牌或关闭弹窗。</p>
+              <p>手牌支持<strong>单击选牌</strong>与<strong>按住横向滑动连选</strong>。快捷键：<kbd>Space</kbd> 无牌可管时直接不出，已手动选好合法牌型时首次按下即出牌，否则先选中推荐出牌、再按一次出牌；<kbd>Enter</kbd> 出牌，<kbd>H</kbd> 提示，<kbd>P</kbd> 不出（仅无牌可管时可用，有牌必管时禁用），<kbd>Esc</kbd> 清空选牌或关闭弹窗。<br><strong>自动收尾</strong>：重新获得牌权后，若可用明大牌依次领出、余牌一手出完，系统会自动收尾。明大按同型同长度判断，仍可能被炸弹压过。</p>
             </div>
           </div>
           <div class="modal-footer">
@@ -451,6 +451,17 @@
                 </form>
               </div>
 
+              <div id="mp-social-section" class="mp-social-section" aria-label="在线玩家列表">
+                <div class="mp-social-head">
+                  <div class="mp-social-title-row">
+                    <h3>在线玩家</h3>
+                    <span id="mp-social-count" class="mp-social-count">连接中…</span>
+                  </div>
+                  <div id="mp-social-outgoing" class="mp-social-outgoing" aria-live="polite" hidden></div>
+                </div>
+                <div id="mp-social-list" class="mp-social-list"></div>
+              </div>
+
               <div class="mp-table-section">
                 <div class="mp-table-head">
                   <h3>三人联机牌桌 · 选择空座加入</h3>
@@ -555,6 +566,40 @@
           </div>
         </div>
       </div>
+
+      <aside id="mp-invite-card" class="mp-invite-card" role="region" aria-label="联机邀请通知" aria-live="polite" hidden></aside>
+
+      <dialog id="avatar-picker-dialog" class="avp-dialog" aria-labelledby="avp-title" aria-describedby="avp-hint">
+        <div class="avp-panel">
+          <header class="avp-header">
+            <div class="avp-title-wrap">
+              <h2 id="avp-title" class="avp-title">选择虚拟人物头像</h2>
+              <p id="avp-hint" class="avp-hint">点选头像即可使用</p>
+            </div>
+            <button id="btn-avp-close" class="avp-close" type="button" aria-label="关闭头像选择" title="关闭">
+              <svg class="ui-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </header>
+
+          <div class="avp-body">
+            <div id="avp-status" class="avp-status" role="status" aria-live="polite" hidden></div>
+            <div id="avp-grid" class="avp-grid" role="group" aria-label="候选虚拟人物头像"></div>
+          </div>
+
+          <footer class="avp-footer">
+            <button id="btn-avp-cancel" class="act-btn act-secondary avp-btn" type="button">取消</button>
+            <button id="btn-avp-refresh" class="act-btn act-primary avp-btn" type="button">
+              <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M16.2 10A6.2 6.2 0 1 1 14.3 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                <path d="M14.5 2.8V5.8H11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>换一批</span>
+            </button>
+          </footer>
+        </div>
+      </dialog>
     </div>
 
     <script type="module" src="/main.js"></script>

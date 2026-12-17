@@ -21,6 +21,7 @@ import {
   settleBomb,
   shouldAutoPass,
 } from './engine.js';
+import { findFinishLead } from './auto-finish.js';
 import { mountTable, cardFace, cardBack } from './art.js';
 import inkStrategistAvatarUrl from './avatars/ink-strategist.webp?url';
 import azureEgretAvatarUrl from './avatars/azure-egret.webp?url';
@@ -36,7 +37,8 @@ import {
   apiUploadAvatarDataUrl,
   MultiplayerClient,
 } from './multiplayer.js';
-import { generateVirtualCharacterAvatar } from './avatar-generator.js';
+import { drawVirtualAvatarBatch } from './avatar-generator.js';
+import { createLobbySocialController } from './lobby-social.js';
 
 const DEFAULT_PLAYERS = [
   { seat: 0, name: '我', gender: '男', avatarUrl: '', type: 'human', isBot: false, takenOver: false, botId: '' },
@@ -62,6 +64,7 @@ const RANKS_DESC = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3];
 const INITIAL_SCORE = 500;
 const AI_DELAY_MS = 760;
 const AUTO_PASS_DELAY_MS = 550;
+const AUTO_FINISH_DELAY_MS = 480;
 const TRICK_RESET_DELAY_MS = 1050;
 const SETTLE_DELAY_MS = 780;
 
@@ -183,11 +186,21 @@ const dom = {
   mpProfileStats: document.getElementById('mp-profile-stats'),
   mpAvatarInput: document.getElementById('mp-avatar-input'),
   btnMpGenAvatar: document.getElementById('btn-mp-gen-avatar'),
+  avatarPickerDialog: document.getElementById('avatar-picker-dialog'),
+  btnAvpClose: document.getElementById('btn-avp-close'),
+  btnAvpCancel: document.getElementById('btn-avp-cancel'),
+  btnAvpRefresh: document.getElementById('btn-avp-refresh'),
+  avpStatus: document.getElementById('avp-status'),
+  avpGrid: document.getElementById('avp-grid'),
   btnMpLogout: document.getElementById('btn-mp-logout'),
   mpProfileForm: document.getElementById('mp-profile-form'),
   mpEditNickname: document.getElementById('mp-edit-nickname'),
   btnMpSaveProfile: document.getElementById('btn-mp-save-profile'),
   mpDiffSelect: document.getElementById('mp-diff-select'),
+  mpSocialCount: document.getElementById('mp-social-count'),
+  mpSocialOutgoing: document.getElementById('mp-social-outgoing'),
+  mpSocialList: document.getElementById('mp-social-list'),
+  mpInviteCard: document.getElementById('mp-invite-card'),
   mpSeatsGrid: document.getElementById('mp-seats-grid'),
   mpLobbyHint: document.getElementById('mp-lobby-hint'),
   mpModalFooter: document.getElementById('mp-modal-footer'),
@@ -245,6 +258,12 @@ const state = {
   pendingTimers: new Set(),
   autoPassTimer: null,
   autoPassKey: '',
+  autoFinishTimer: null,
+  autoFinishKey: '',
+  autoFinishPending: false,
+  autoFinishPrevStatus: '',
+  pendingNetworkPassKey: '',
+  pendingNetworkPlayKey: '',
   toastTimer: null,
   stampCounter: 0,
   lastPlayerHandSignature: '',
@@ -348,6 +367,134 @@ function clearAutoPass(resetKey = true) {
   }
 }
 
+function hasActiveDialog() {
+  if (state.activeModal) return true;
+  if (dom.avatarPickerDialog?.open) return true;
+  const historyOverlay = document.getElementById('history-detail-overlay');
+  if (historyOverlay && !historyOverlay.hidden) return true;
+  if (document.querySelector('dialog[open]')) return true;
+  return false;
+}
+
+function isActionableHumanTurn() {
+  return (
+    !state.spectatorMode &&
+    !state.dealing &&
+    !state.resolvingTrick &&
+    !state.roundEnded &&
+    !state.matchOver &&
+    !hasActiveDialog() &&
+    state.turn === 0 &&
+    (state.hands[0]?.length || 0) > 0
+  );
+}
+
+function isInteractiveControlTarget(target) {
+  if (!(target instanceof Element)) return false;
+  if (target.isContentEditable || target.closest('[contenteditable="true"], [contenteditable=""]')) {
+    return true;
+  }
+  const tag = target.tagName;
+  if (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    tag === 'OPTION' ||
+    tag === 'A' ||
+    tag === 'SUMMARY'
+  ) {
+    return true;
+  }
+  const handCard = target.closest('.hand-card');
+  if (handCard && dom.playerHand?.contains(handCard)) {
+    return false;
+  }
+  return Boolean(
+    target.closest(
+      'button, a[href], summary, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="slider"], [role="combobox"]'
+    )
+  );
+}
+
+function clearAutoFinish(resetKey = true, { restoreStatus = false } = {}) {
+  const wasPending = state.autoFinishPending;
+  if (state.autoFinishTimer !== null) {
+    window.clearTimeout(state.autoFinishTimer);
+    state.autoFinishTimer = null;
+  }
+  state.autoFinishPending = false;
+  if (resetKey) {
+    state.autoFinishKey = '';
+  }
+  const prevStatus = state.autoFinishPrevStatus;
+  state.autoFinishPrevStatus = '';
+  if (wasPending && restoreStatus && prevStatus) {
+    state.statusText = prevStatus;
+    renderTurnBanner();
+  }
+}
+
+function getAutoFinishTurnKey(hand, sizes, eventSeq = null) {
+  const handIds = (hand || []).map((c) => c.id).join(',');
+  const seqPart = state.networkMode ? `:${eventSeq ?? mp.lastEventSeq}` : '';
+  return `${state.networkMode ? 'mp' : 'sp'}:${state.round}:${state.turn}:${sizes[0]}:${sizes[1]}:${handIds}${seqPart}`;
+}
+
+function maybeScheduleAutoFinish({ eventSeq = null } = {}) {
+  if (!isActionableHumanTurn() || state.lastMove) {
+    clearAutoFinish(true);
+    return false;
+  }
+
+  const hand = state.hands[0] || [];
+  const nextCount = getNextSeatCount(0);
+  const sizes = [nextCount, state.hands[2]?.length || 0];
+  const { outsideMap } = computeOutsideCounts();
+  const move = findFinishLead(hand, outsideMap, sizes);
+  if (!move || !validateMoveAgainstHand(move, hand, null, nextCount)) {
+    clearAutoFinish(true);
+    return false;
+  }
+
+  const key = getAutoFinishTurnKey(hand, sizes, eventSeq);
+  if (state.autoFinishKey === key) {
+    return true;
+  }
+
+  clearAutoFinish(false);
+  state.autoFinishKey = key;
+  state.autoFinishPending = true;
+  state.autoFinishPrevStatus = state.statusText;
+  state.statusText = `自动收尾 · ${formatMoveLabel(move)}`;
+  renderTurnBanner();
+  updateActionControls();
+
+  const token = state.timerToken;
+  state.autoFinishTimer = window.setTimeout(() => {
+    state.autoFinishTimer = null;
+    if (!state.autoFinishPending || state.autoFinishKey !== key) return;
+    if (token !== state.timerToken) {
+      clearAutoFinish(true);
+      return;
+    }
+    if (!isActionableHumanTurn() || state.lastMove) {
+      clearAutoFinish(true);
+      return;
+    }
+    const currentHand = state.hands[0] || [];
+    const currentNextCount = getNextSeatCount(0);
+    if (!validateMoveAgainstHand(move, currentHand, null, currentNextCount)) {
+      clearAutoFinish(true, { restoreStatus: true });
+      return;
+    }
+    state.autoFinishPending = false;
+    state.autoFinishPrevStatus = '';
+    submitHumanPlayMove(move);
+  }, AUTO_FINISH_DELAY_MS);
+
+  return true;
+}
+
 function getNextSeatCount(seat) {
   return state.hands[(seat + 1) % 3]?.length ?? 0;
 }
@@ -409,6 +556,9 @@ function maybeScheduleAutoPass() {
 
 function cancelPendingTimers() {
   clearAutoPass(true);
+  clearAutoFinish(true);
+  state.pendingNetworkPassKey = '';
+  state.pendingNetworkPlayKey = '';
   state.timerToken += 1;
   for (const id of state.pendingTimers) {
     window.clearTimeout(id);
@@ -734,6 +884,7 @@ function evaluateHumanSelection() {
 }
 
 function executePlay(seat, move) {
+  clearAutoFinish(true);
   const playIds = new Set(move.cards.map((c) => c.id));
   state.hands[seat] = sortCards(state.hands[seat].filter((c) => !playIds.has(c.id)));
   state.seenCards.push(...cloneCards(move.cards));
@@ -792,6 +943,7 @@ function executePlay(seat, move) {
 }
 
 function executePass(seat) {
+  clearAutoFinish(true);
   if (!state.lastMove) return;
   if (moves(state.hands[seat] || [], state.lastMove, getNextSeatCount(seat)).length > 0) return;
   state.playHistory.push({
@@ -841,6 +993,7 @@ function executePass(seat) {
 }
 
 function finishTrickReset(nextLeader) {
+  clearAutoFinish(true);
   let bombResult = null;
   if (
     !state.roundEnded &&
@@ -891,6 +1044,8 @@ function finishTrickReset(nextLeader) {
 
   if (state.turn !== 0) {
     queueAiTurn();
+  } else {
+    maybeScheduleAutoFinish();
   }
 }
 
@@ -955,11 +1110,29 @@ function triggerBombEffect(seat = 0, cards = null) {
   playBombEffect(stage, seat, () => sfx.bomb(), cards);
 }
 
+function submitHumanPlayMove(move) {
+  if (!move || !Array.isArray(move.cards) || move.cards.length === 0) return false;
+  if (state.networkMode) {
+    const hand = state.hands[0] || [];
+    const playIds = move.cards.map((c) => c.id);
+    const playKey = `${state.round}:${state.turn}:${hand.map((c) => c.id).join(',')}:${playIds.join(',')}`;
+    if (state.pendingNetworkPlayKey === playKey) {
+      return false;
+    }
+    state.pendingNetworkPlayKey = playKey;
+    mpClient.play(playIds);
+    return true;
+  }
+  executePlay(0, move);
+  return true;
+}
+
 function handleHumanPlay() {
   if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
   const evalRes = evaluateHumanSelection();
   if (!evalRes.canPlay || !evalRes.move) {
+    clearAutoFinish(true, { restoreStatus: true });
     if (evalRes.cards.length === 0) {
       showToast('请先选择要打出的手牌');
     } else {
@@ -967,16 +1140,14 @@ function handleHumanPlay() {
     }
     return;
   }
-  if (state.networkMode) {
-    mpClient.play(evalRes.move.cards.map((c) => c.id));
-    return;
-  }
-  executePlay(0, evalRes.move);
+  clearAutoFinish(true);
+  submitHumanPlayMove(evalRes.move);
 }
 
 function handleHumanPass() {
   if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
+  clearAutoFinish(true, { restoreStatus: true });
   if (!state.lastMove) {
     showToast('当前由你领出，必须出牌');
     return;
@@ -988,12 +1159,35 @@ function handleHumanPass() {
     return;
   }
   if (state.networkMode) {
+    const passKey = getAutoPassTurnKey(state.hands[0] || [], state.lastMove, getNextSeatCount(0));
+    if (state.pendingNetworkPassKey === passKey) {
+      return;
+    }
+    state.pendingNetworkPassKey = passKey;
     clearAutoPass(false);
+    state.autoPassKey = passKey;
     mpClient.pass();
     return;
   }
   clearAutoPass(true);
   executePass(0);
+}
+
+function handleHumanSpaceAction() {
+  if (!isActionableHumanTurn()) return;
+  if (state.lastMove) {
+    const legal = moves(state.hands[0] || [], state.lastMove, getNextSeatCount(0));
+    if (legal.length === 0) {
+      handleHumanPass();
+      return;
+    }
+  }
+  const evalRes = evaluateHumanSelection();
+  if (evalRes.canPlay && evalRes.move) {
+    handleHumanPlay();
+    return;
+  }
+  handleHumanHint();
 }
 
 function buildHintCandidates() {
@@ -1044,6 +1238,7 @@ function buildHintCandidates() {
 function handleHumanHint() {
   if (state.dealing || state.spectatorMode) return;
   if (state.turn !== 0 || state.resolvingTrick || state.roundEnded) return;
+  clearAutoFinish(true, { restoreStatus: true });
   if (state.hintCandidates.length === 0) {
     state.hintCandidates = buildHintCandidates();
     state.hintIndex = -1;
@@ -1069,6 +1264,7 @@ function selectMoveCards(move) {
 }
 
 function clearSelection() {
+  clearAutoFinish(true, { restoreStatus: true });
   if (state.selectedIds.size === 0) return;
   state.selectedIds.clear();
   sfx.select();
@@ -1688,6 +1884,7 @@ function renderHistoryDetailModalBody() {
 }
 
 function openHistoryDetailModal() {
+  clearAutoFinish(true, { restoreStatus: true });
   const overlay = ensureHistoryDetailModal();
   const wasHidden = overlay.hidden;
   if (wasHidden) {
@@ -1974,6 +2171,7 @@ function syncHandSelectionClasses() {
 function updateActionControls() {
   if (state.networkMode && state.spectatorMode) {
     clearAutoPass(true);
+    clearAutoFinish(true);
     if (dom.actionCluster) dom.actionCluster.hidden = true;
     if (dom.spectatorBar) dom.spectatorBar.hidden = false;
     if (dom.spectatorTip) dom.spectatorTip.hidden = false;
@@ -1992,6 +2190,9 @@ function updateActionControls() {
   if (dom.spectatorTip) dom.spectatorTip.hidden = true;
 
   const myTurn = state.turn === 0 && !state.resolvingTrick && !state.roundEnded && !state.dealing;
+  if (!myTurn || state.lastMove) {
+    clearAutoFinish(true);
+  }
   const evalRes = evaluateHumanSelection();
   const hand = state.hands[0] || [];
   const followMoves = myTurn && state.lastMove ? moves(hand, state.lastMove, getNextSeatCount(0)) : [];
@@ -2013,7 +2214,9 @@ function updateActionControls() {
     dom.selectionHint.classList.toggle('is-invalid', evalRes.cards.length > 0 && !evalRes.canPlay);
   } else if (myTurn) {
     if (!state.lastMove) {
-      dom.selectionHint.textContent = '请点击或滑动选牌领出';
+      dom.selectionHint.textContent = state.autoFinishPending
+        ? '自动收尾中…（手动选牌可取消）'
+        : '请点击或滑动选牌领出';
     } else if (onlyBomb) {
       dom.selectionHint.textContent = `仅剩炸弹可压过 ${formatMoveLabel(state.lastMove)}，必须出炸弹`;
     } else if (mustBeat) {
@@ -2253,6 +2456,7 @@ function handleExitClick() {
 }
 
 function openModal(name) {
+  clearAutoFinish(true, { restoreStatus: true });
   if (name === 'settlement') renderSettlementHistory();
   const modals = {
     rules: dom.modalRules,
@@ -2303,6 +2507,7 @@ function applyDragCard(cardEl) {
   const id = cardEl.dataset.cardId;
   if (!id || dragState.touched.has(id)) return;
   dragState.touched.add(id);
+  clearAutoFinish(true, { restoreStatus: true });
 
   if (dragState.action === 'add') {
     state.selectedIds.add(id);
@@ -2431,9 +2636,19 @@ function bindEvents() {
       return;
     }
 
-    if (state.activeModal) return;
+    if (hasActiveDialog()) return;
 
-    if (e.key === 'Enter' || e.key === ' ') {
+    const isSpace = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar';
+    if (isSpace) {
+      if (e.repeat) return;
+      if (isInteractiveControlTarget(e.target)) return;
+      if (!isActionableHumanTurn()) return;
+      e.preventDefault();
+      handleHumanSpaceAction();
+      return;
+    }
+
+    if (e.key === 'Enter') {
       if (tag === 'BUTTON' && !e.target.classList.contains('hand-card')) return;
       e.preventDefault();
       handleHumanPlay();
@@ -2454,28 +2669,81 @@ const mp = {
   lastEventSeq: 0,
   lastSettlementKey: '',
   profileDirty: false,
-  generatingAvatar: false,
   pendingSnapshot: null,
   pendingEvents: [],
+  pendingAcceptLobbyOpen: false,
+};
+
+const avatarPicker = {
+  loading: false,
+  uploading: false,
+  requestSeq: 0,
+  selectedIndex: -1,
+  items: [],
+  lastTrigger: null,
 };
 
 const mpClient = new MultiplayerClient({
   onState: (snap) => applyMultiplayerSnapshot(snap),
-  onError: (msg) => showToast(msg, 2600),
+  onSocial: (msg) => lobbySocial.applySocial(msg),
+  onInviteNotice: (msg) => {
+    if (msg?.message) {
+      showToast(msg.message, 2800);
+    }
+  },
+  onError: (msg) => {
+    mp.pendingAcceptLobbyOpen = false;
+    state.pendingNetworkPassKey = '';
+    state.pendingNetworkPlayKey = '';
+    clearAutoFinish(true, { restoreStatus: true });
+    lobbySocial.resetPendingActions();
+    showToast(msg, 2600);
+  },
   onStatusChange: (connected) => {
     mp.connected = connected;
+    if (!connected) {
+      mp.pendingAcceptLobbyOpen = false;
+      lobbySocial.clear();
+    } else {
+      lobbySocial.refresh();
+    }
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();
   },
   onUnauthorized: (msg) => {
+    closeAvatarPicker({ force: true });
     mp.user = null;
     mp.snapshot = null;
     mp.connected = false;
+    mp.pendingAcceptLobbyOpen = false;
+    lobbySocial.clear();
     exitNetworkMode(false);
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();
     showMpAuthError(msg || '登录已失效，请重新登录');
     openModal('multiplayer');
+  },
+});
+
+const lobbySocial = createLobbySocialController({
+  countEl: dom.mpSocialCount,
+  outgoingEl: dom.mpSocialOutgoing,
+  listEl: dom.mpSocialList,
+  inviteCardEl: dom.mpInviteCard,
+  resolveAvatarUrl: resolvePlayerAvatarUrl,
+  isConnected: () => Boolean(mp.user && mp.connected),
+  isLoggedIn: () => Boolean(mp.user),
+  isSpectating: () => Boolean(state.networkMode && state.spectatorMode),
+  onInvite: (targetId) => mpClient.sendInvite(targetId),
+  onReply: (inviteId, accept) => {
+    const sent = mpClient.replyInvite(inviteId, accept);
+    if (sent && accept) {
+      mp.pendingAcceptLobbyOpen = true;
+      if (!state.networkMode && state.activeModal !== 'multiplayer') {
+        openMultiplayerModal();
+      }
+    }
+    return sent;
   },
 });
 
@@ -2590,6 +2858,9 @@ function renderSpectatorBar() {
 
 function exitNetworkMode(restartLocal = true) {
   stopDealAnimation();
+  clearAutoFinish(true);
+  state.pendingNetworkPassKey = '';
+  state.pendingNetworkPlayKey = '';
   clearBombEffect(document.querySelector('main.stage'));
   resetTrickSlotCache();
   mp.pendingSnapshot = null;
@@ -2607,6 +2878,7 @@ function exitNetworkMode(restartLocal = true) {
   syncTakeoverBadges();
   syncDifficultyBadges();
   renderSpectatorBar();
+  lobbySocial.refresh();
   if (wasNetwork && restartLocal) {
     startMatch();
   }
@@ -2625,6 +2897,7 @@ function showMpAuthError(msg) {
 
 function openMultiplayerModal() {
   showMpAuthError('');
+  lobbySocial.refresh();
   renderMultiplayerLobby();
   openModal('multiplayer');
 }
@@ -2872,6 +3145,7 @@ function handleMultiplayerEventEffects(ev) {
 }
 
 function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
+  const prevSnap = mp.snapshot;
   mp.snapshot = snap;
   const isNewEvent = !fromPending && typeof snap.eventSeq === 'number' && snap.eventSeq > mp.lastEventSeq;
   if (typeof snap.eventSeq === 'number') {
@@ -2893,13 +3167,17 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
     mp.pendingSnapshot = null;
     mp.pendingEvents = [];
     const wasInMatch = state.networkMode;
+    const shouldOpenFromInvite = mp.pendingAcceptLobbyOpen;
+    mp.pendingAcceptLobbyOpen = false;
     if (wasInMatch) {
       exitNetworkMode(true);
       if (state.activeModal === 'settlement') {
         closeModal();
       }
       openMultiplayerModal();
-      showToast('已返回联机大厅');
+      if (!shouldOpenFromInvite) {
+        showToast('已返回联机大厅');
+      }
       apiFetchMe().then((u) => {
         if (u) {
           mp.user = u;
@@ -2907,7 +3185,10 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
           renderMultiplayerLobby();
         }
       });
+    } else if (shouldOpenFromInvite && state.activeModal !== 'multiplayer') {
+      openMultiplayerModal();
     }
+    lobbySocial.refresh();
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();
     return;
@@ -2937,6 +3218,7 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
   }
 
   const isSpec = Boolean(g.isSpectating);
+  const specChanged = state.spectatorMode !== isSpec || !state.networkMode;
   state.networkMode = true;
   state.spectatorMode = isSpec;
   state.spectatorRevealAll = isSpec ? Boolean(g.revealAllHands) : false;
@@ -3019,6 +3301,9 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
     syncTakeoverBadges();
     syncDifficultyBadges();
     renderSpectatorBar();
+    if (specChanged) {
+      lobbySocial.refresh();
+    }
 
     playDealAnimation({
       starterSeat: starterRel,
@@ -3052,8 +3337,30 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
   syncTakeoverBadges();
   syncDifficultyBadges();
   renderSpectatorBar();
+  if (specChanged) {
+    lobbySocial.refresh();
+  }
   renderMultiplayerEntryButton();
   renderMultiplayerLobby();
+
+  const ev = isNewEvent ? snap.lastEvent : null;
+  const isFreshNetworkAutoFinish =
+    snap.phase === 'playing' &&
+    prevSnap?.phase === 'playing' &&
+    !isSpec &&
+    !state.roundEnded &&
+    !state.matchOver &&
+    !state.resolvingTrick &&
+    !state.dealing &&
+    state.turn === 0 &&
+    !state.lastMove &&
+    ev &&
+    (ev.kind === 'trick-clear' || (ev.kind === 'bomb-score' && !ev.over)) &&
+    ev.leader === 0;
+
+  if (isFreshNetworkAutoFinish) {
+    maybeScheduleAutoFinish({ eventSeq: snap.eventSeq });
+  }
 
   if (snap.phase === 'settled' && g.settlement) {
     const s = g.settlement;
@@ -3077,6 +3384,238 @@ function applyMultiplayerSnapshot(snap, { fromPending = false } = {}) {
       }
     }
   }
+}
+
+function setAvatarPickerStatus(message = '', isError = false) {
+  if (!dom.avpStatus) return;
+  if (!message) {
+    dom.avpStatus.hidden = true;
+    dom.avpStatus.textContent = '';
+    dom.avpStatus.classList.remove('is-error');
+    return;
+  }
+  dom.avpStatus.hidden = false;
+  dom.avpStatus.textContent = message;
+  dom.avpStatus.classList.toggle('is-error', Boolean(isError));
+}
+
+function syncAvatarPickerControls() {
+  const busy = avatarPicker.loading || avatarPicker.uploading;
+  if (dom.btnAvpRefresh) {
+    dom.btnAvpRefresh.disabled = busy;
+    const labelEl = dom.btnAvpRefresh.querySelector('span');
+    if (labelEl) {
+      labelEl.textContent = avatarPicker.loading ? '加载中…' : '换一批';
+    }
+  }
+  if (dom.btnAvpCancel) {
+    dom.btnAvpCancel.disabled = avatarPicker.uploading;
+  }
+  if (dom.btnAvpClose) {
+    dom.btnAvpClose.disabled = avatarPicker.uploading;
+  }
+  if (dom.avpGrid) {
+    dom.avpGrid.querySelectorAll('.avp-card').forEach((btn) => {
+      const idx = Number(btn.dataset.avpIdx);
+      const isSelected = avatarPicker.uploading && idx === avatarPicker.selectedIndex;
+      btn.disabled = busy;
+      btn.classList.toggle('is-selected', isSelected);
+      btn.classList.toggle('is-uploading', isSelected);
+      const badge = btn.querySelector('.avp-card-badge');
+      if (badge) {
+        badge.textContent = isSelected ? '应用中…' : '选用';
+      }
+    });
+  }
+}
+
+function renderAvatarPickerSkeleton() {
+  if (!dom.avpGrid) return;
+  dom.avpGrid.innerHTML = Array.from(
+    { length: 4 },
+    () => '<div class="avp-card is-skeleton" aria-hidden="true"></div>'
+  ).join('');
+}
+
+function renderAvatarPickerItems(items) {
+  if (!dom.avpGrid) return;
+  dom.avpGrid.innerHTML = items
+    .map(
+      (item, idx) => `
+        <button type="button" class="avp-card" data-avp-idx="${idx}" aria-label="选择第 ${idx + 1} 个虚拟人物头像">
+          <img src="${item.dataUrl}" alt="虚拟人物头像 ${idx + 1}" draggable="false" />
+          <span class="avp-card-badge" aria-hidden="true">选用</span>
+        </button>
+      `
+    )
+    .join('');
+}
+
+async function loadAvatarPickerBatch() {
+  if (avatarPicker.loading || avatarPicker.uploading) return;
+  const dialog = dom.avatarPickerDialog;
+  if (!dialog?.open) return;
+
+  const seq = ++avatarPicker.requestSeq;
+  avatarPicker.loading = true;
+  avatarPicker.selectedIndex = -1;
+  setAvatarPickerStatus('', false);
+  if (avatarPicker.items.length === 0) {
+    renderAvatarPickerSkeleton();
+  }
+  syncAvatarPickerControls();
+
+  try {
+    const batch = await drawVirtualAvatarBatch(4);
+    if (seq !== avatarPicker.requestSeq || !dialog.open) return;
+    avatarPicker.items = batch;
+    renderAvatarPickerItems(batch);
+    setAvatarPickerStatus('', false);
+  } catch (err) {
+    if (seq !== avatarPicker.requestSeq || !dialog.open) return;
+    if (avatarPicker.items.length === 0 && dom.avpGrid) {
+      dom.avpGrid.innerHTML = '';
+    }
+    setAvatarPickerStatus(err?.message || '虚拟人物头像加载失败，请点击「换一批」重试', true);
+  } finally {
+    if (seq === avatarPicker.requestSeq) {
+      avatarPicker.loading = false;
+      syncAvatarPickerControls();
+    }
+  }
+}
+
+function openAvatarPicker(triggerEl) {
+  const dialog = dom.avatarPickerDialog;
+  if (!mp.user || !dialog || dialog.open) return;
+
+  avatarPicker.lastTrigger = triggerEl || dom.btnMpGenAvatar || document.activeElement;
+  avatarPicker.loading = false;
+  avatarPicker.uploading = false;
+  avatarPicker.selectedIndex = -1;
+  avatarPicker.items = [];
+  setAvatarPickerStatus('', false);
+  renderAvatarPickerSkeleton();
+
+  if (typeof dialog.showModal === 'function') {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+
+  loadAvatarPickerBatch();
+}
+
+function closeAvatarPicker({ force = false } = {}) {
+  const dialog = dom.avatarPickerDialog;
+  if (!dialog) return;
+  if (!force && avatarPicker.uploading) {
+    setAvatarPickerStatus('正在应用头像，请稍候…', false);
+    return;
+  }
+
+  avatarPicker.requestSeq += 1;
+  avatarPicker.loading = false;
+  if (force) {
+    avatarPicker.uploading = false;
+    avatarPicker.selectedIndex = -1;
+  }
+
+  if (dialog.open) {
+    if (typeof dialog.close === 'function') {
+      dialog.close();
+    } else {
+      dialog.removeAttribute('open');
+    }
+  }
+
+  const trigger = avatarPicker.lastTrigger;
+  avatarPicker.lastTrigger = null;
+  if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+    trigger.focus();
+  }
+}
+
+async function selectVirtualAvatar(idx) {
+  if (!mp.user || avatarPicker.loading || avatarPicker.uploading) return;
+  const item = avatarPicker.items[idx];
+  if (!item?.dataUrl) return;
+
+  const userId = mp.user.id;
+  avatarPicker.uploading = true;
+  avatarPicker.selectedIndex = idx;
+  setAvatarPickerStatus('正在应用所选头像…', false);
+  syncAvatarPickerControls();
+
+  try {
+    const { user } = await apiUploadAvatarDataUrl(item.dataUrl);
+    if (!mp.user || mp.user.id !== userId) {
+      return;
+    }
+    mp.user = user;
+    renderMultiplayerEntryButton();
+    renderMultiplayerLobby();
+    avatarPicker.uploading = false;
+    avatarPicker.selectedIndex = -1;
+    closeAvatarPicker({ force: true });
+    showToast('虚拟人物头像已更新！', 2200);
+  } catch (err) {
+    avatarPicker.uploading = false;
+    avatarPicker.selectedIndex = -1;
+    const msg = err?.message || '头像更新失败，请重试';
+    if (dom.avatarPickerDialog?.open) {
+      setAvatarPickerStatus(msg, true);
+      syncAvatarPickerControls();
+    } else {
+      showToast(msg, 2600);
+    }
+  }
+}
+
+function bindAvatarPickerEvents() {
+  const dialog = dom.avatarPickerDialog;
+  if (!dialog || dialog.dataset.avpBound) return;
+  dialog.dataset.avpBound = '1';
+
+  dom.btnAvpClose?.addEventListener('click', () => closeAvatarPicker());
+  dom.btnAvpCancel?.addEventListener('click', () => closeAvatarPicker());
+  dom.btnAvpRefresh?.addEventListener('click', () => loadAvatarPickerBatch());
+
+  dom.avpGrid?.addEventListener('click', (e) => {
+    const cardBtn = e.target.closest('.avp-card[data-avp-idx]');
+    if (!cardBtn || cardBtn.disabled) return;
+    const idx = Number(cardBtn.dataset.avpIdx);
+    if (!Number.isInteger(idx) || idx < 0) return;
+    selectVirtualAvatar(idx);
+  });
+
+  dialog.addEventListener('pointerdown', (e) => {
+    if (e.target === dialog) {
+      closeAvatarPicker();
+    }
+  });
+
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeAvatarPicker();
+  });
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!dialog.open) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeAvatarPicker();
+        return;
+      }
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    },
+    true
+  );
 }
 
 function bindMultiplayerEvents() {
@@ -3116,30 +3655,11 @@ function bindMultiplayerEvents() {
     }
   });
 
-  dom.btnMpGenAvatar?.addEventListener('click', async () => {
-    if (!mp.user || mp.generatingAvatar) return;
-    mp.generatingAvatar = true;
-    dom.btnMpGenAvatar.disabled = true;
-    dom.btnMpGenAvatar.textContent = '生成中…';
-    try {
-      const selectedGender =
-        dom.mpProfileForm?.querySelector('input[name="edit-gender"]:checked')?.value ||
-        mp.user.gender ||
-        '男';
-      const { dataUrl, title, styleName } = await generateVirtualCharacterAvatar(selectedGender);
-      const { user } = await apiUploadAvatarDataUrl(dataUrl);
-      mp.user = user;
-      renderMultiplayerEntryButton();
-      renderMultiplayerLobby();
-      showToast(`已生成虚拟人物「${title}」（${styleName}）`, 2800);
-    } catch (err) {
-      showToast(err.message || '生成虚拟人物失败', 2600);
-    } finally {
-      mp.generatingAvatar = false;
-      dom.btnMpGenAvatar.disabled = false;
-      dom.btnMpGenAvatar.textContent = '生成虚拟人物';
-    }
+  dom.btnMpGenAvatar?.addEventListener('click', () => {
+    openAvatarPicker(dom.btnMpGenAvatar);
   });
+
+  bindAvatarPickerEvents();
 
   dom.mpEditNickname?.addEventListener('input', () => {
     mp.profileDirty = true;
@@ -3174,12 +3694,15 @@ function bindMultiplayerEvents() {
   });
 
   dom.btnMpLogout?.addEventListener('click', async () => {
+    closeAvatarPicker({ force: true });
     await apiLogout();
     mpClient.disconnect();
     mp.user = null;
     mp.snapshot = null;
     mp.connected = false;
     mp.profileDirty = false;
+    mp.pendingAcceptLobbyOpen = false;
+    lobbySocial.clear();
     exitNetworkMode(true);
     renderMultiplayerEntryButton();
     renderMultiplayerLobby();

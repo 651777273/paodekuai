@@ -142,8 +142,10 @@ export async function apiUploadAvatar(file) {
 }
 
 export class MultiplayerClient {
-  constructor({ onState, onError, onStatusChange, onUnauthorized } = {}) {
+  constructor({ onState, onSocial, onInviteNotice, onError, onStatusChange, onUnauthorized } = {}) {
     this.onState = onState || (() => {});
+    this.onSocial = onSocial || (() => {});
+    this.onInviteNotice = onInviteNotice || (() => {});
     this.onError = onError || (() => {});
     this.onStatusChange = onStatusChange || (() => {});
     this.onUnauthorized = onUnauthorized || (() => {});
@@ -219,6 +221,10 @@ export class MultiplayerClient {
       }
       if (msg.type === 'state') {
         this.onState(msg);
+      } else if (msg.type === 'social') {
+        this.onSocial(msg);
+      } else if (msg.type === 'invite_notice') {
+        this.onInviteNotice(msg);
       } else if (msg.type === 'error') {
         if (msg.code === 'UNAUTHORIZED') {
           this.manualClose = true;
@@ -320,5 +326,13 @@ export class MultiplayerClient {
 
   returnToLobby() {
     return this._send({ type: 'returnToLobby' });
+  }
+
+  sendInvite(targetId) {
+    return this._send({ type: 'invite', targetId });
+  }
+
+  replyInvite(inviteId, accept) {
+    return this._send({ type: 'invite_reply', inviteId, accept: Boolean(accept) });
   }
 }

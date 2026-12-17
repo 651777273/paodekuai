@@ -4,8 +4,8 @@ const MAX_BUFFER_CACHE_ENTRIES = 2;
 
 export const DEFAULT_TRACK_META = Object.freeze({
   id: DEFAULT_TRACK_ID,
-  title: 'Coffee House Bump',
-  artist: 'OatCog',
+  title: '午后手冲',
+  artist: 'FlowMusic',
   trimLoopPadding: true,
 });
 

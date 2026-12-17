@@ -73,29 +73,38 @@ function shuffle(list) {
   return arr;
 }
 
-function normalizeCounts(hand, outsideMap, sizes) {
-  const own = {};
+export function normalizeOutsideContext(outsideMap, sizes) {
   const out = {};
-  for (let r = 3; r <= 15; r += 1) {
-    own[r] = 0;
-    out[r] = Math.max(0, Number(outsideMap?.[r] ?? outsideMap?.[String(r)] ?? 0) || 0);
-  }
-  for (const card of hand || []) {
-    const r = Number(card?.r);
-    if (r >= 3 && r <= 15) own[r] += 1;
-  }
   let outsideTotal = 0;
-  for (let r = 3; r <= 15; r += 1) outsideTotal += out[r];
+  for (let r = 3; r <= 15; r += 1) {
+    const count = Math.max(0, Number(outsideMap?.[r] ?? outsideMap?.[String(r)] ?? 0) || 0);
+    out[r] = count;
+    outsideTotal += count;
+  }
 
   const sRight = Math.max(0, Number(sizes?.[0]) || 0);
   const sLeft = Math.max(0, Number(sizes?.[1]) || 0);
   return {
-    own,
     out,
     outsideTotal,
     sRight,
     sLeft,
     maxOppSize: Math.max(sRight, sLeft),
+  };
+}
+
+function normalizeCounts(hand, outsideMap, sizes) {
+  const own = {};
+  for (let r = 3; r <= 15; r += 1) {
+    own[r] = 0;
+  }
+  for (const card of hand || []) {
+    const r = Number(card?.r);
+    if (r >= 3 && r <= 15) own[r] += 1;
+  }
+  return {
+    own,
+    ...normalizeOutsideContext(outsideMap, sizes),
   };
 }
 
@@ -382,9 +391,18 @@ function formatMoveLabel(type, len, high) {
   return { coreLabel: hi, label: `${type}(${hi})` };
 }
 
-function checkOpponentCanBeat(rep, ctx) {
-  const { out, outsideTotal, maxOppSize } = ctx;
-  const { type, length: len, high } = rep;
+export function checkOpponentCanBeat(rep, ctx) {
+  const normalized =
+    ctx &&
+    ctx.out &&
+    typeof ctx.outsideTotal === 'number' &&
+    typeof ctx.maxOppSize === 'number'
+      ? ctx
+      : normalizeOutsideContext(ctx?.outsideMap ?? ctx?.out ?? ctx, ctx?.sizes);
+  const { out, outsideTotal, maxOppSize } = normalized;
+  const type = rep?.type;
+  const len = Number(rep?.length ?? rep?.cards?.length ?? 0);
+  const high = Number(rep?.high);
 
   if (maxOppSize < len) {
     return { canBeat: false, reason: `两家最多仅剩${maxOppSize}张，不足${len}张` };

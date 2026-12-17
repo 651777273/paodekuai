@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDatabase } from './server/db.js';
 import { createRoom } from './server/room.js';
 import { moves, choose, deal, sortCards, analyze, beats } from './engine.js';
-import { buildVirtualCharacterSvg } from './avatar-generator.js';
+import { drawNextIndices, resetVirtualAvatarDeck } from './avatar-generator.js';
 
 test('SQLite 账号库自动初始化两名预设玩家（亮哥 & 张老板）并支持登录与注册', () => {
   const db = createDatabase(':memory:');
@@ -50,7 +50,7 @@ test('SQLite 账号库自动初始化两名预设玩家（亮哥 & 张老板）�
   }
 });
 
-test('1 人入座可直接点击开始自动补 2 名电脑，且虚拟人物生成器按性别输出有效 SVG', () => {
+test('1 人入座可直接点击开始自动补 2 名电脑', () => {
   const db = createDatabase(':memory:');
   const room = createRoom({ db, aiDelayMs: 5000, trickResetDelayMs: 5000, settleDelayMs: 5000 });
   try {
@@ -71,12 +71,6 @@ test('1 人入座可直接点击开始自动补 2 名电脑，且虚拟人物生
     assert.equal(debug.seats[0].nickname, '亮哥');
     assert.equal(debug.seats[1].type, 'bot');
     assert.equal(debug.seats[2].type, 'bot');
-
-    const maleChar = buildVirtualCharacterSvg('男');
-    const femaleChar = buildVirtualCharacterSvg('女');
-    assert.ok(maleChar.svg.startsWith('<svg') && maleChar.svg.includes('</svg>'));
-    assert.ok(femaleChar.svg.startsWith('<svg') && femaleChar.svg.includes('</svg>'));
-    assert.ok(maleChar.title.length > 0 && femaleChar.title.length > 0);
   } finally {
     room.destroy();
     db.close();
@@ -516,4 +510,211 @@ test('观战模式支持选择显示所有人手牌（全明牌），实时切�
     room.destroy();
     db.close();
   }
+});
+
+test('观战模式按玩家隔离：A 观战三电脑时 B 仅见公共大厅、不可干扰 A，且可独立观战或开普通对局', () => {
+  const db = createDatabase(':memory:');
+  const room = createRoom({ db, aiDelayMs: 5000, trickResetDelayMs: 5000, settleDelayMs: 5000 });
+  try {
+    const liang = db.authenticate('15073160182', '0182').user;
+    const zhang = db.authenticate('13873397756', '7756').user;
+
+    room.addConnection({ send: () => {} }, liang);
+
+    // 1. A 开启 3 电脑观战
+    assert.equal(
+      room.startSpectatorGame(liang.id, {
+        botDifficulties: [0, 2, 3],
+        watchSeat: 1,
+        botSpeedMs: 1200,
+      }).ok,
+      true
+    );
+    const snapA0 = room.getSnapshotFor(liang.id);
+    assert.equal(snapA0.phase, 'playing');
+    assert.equal(snapA0.game.isSpectating, true);
+    assert.equal(snapA0.game.watchAbsSeat, 1);
+    assert.equal(snapA0.game.botSpeedMs, 1200);
+    assert.deepEqual(snapA0.game.botDifficulties, [0, 2, 3]);
+
+    // 2. B 连接后看到公共大厅，而非 A 的观战牌局
+    room.addConnection({ send: () => {} }, zhang);
+    const snapB0 = room.getSnapshotFor(zhang.id);
+    assert.equal(snapB0.phase, 'lobby');
+    assert.equal(snapB0.game, null);
+    assert.equal(snapB0.lobby.spectatorMode, false);
+
+    // 3. B 调速或返回大厅均不能影响 A 的观战状态与速度
+    room.setBotSpeed(2600, zhang.id);
+    assert.equal(room.getSnapshotFor(liang.id).game.botSpeedMs, 1200);
+
+    room.returnToLobby(zhang.id);
+    const snapAAfterBReturn = room.getSnapshotFor(liang.id);
+    assert.equal(snapAAfterBReturn.phase, 'playing');
+    assert.equal(snapAAfterBReturn.game.isSpectating, true);
+    assert.equal(snapAAfterBReturn.game.watchAbsSeat, 1);
+    assert.equal(snapAAfterBReturn.game.botSpeedMs, 1200);
+    assert.equal(room.getSnapshotFor(zhang.id).phase, 'lobby');
+
+    // 4. B 独立开启观战、调速并退出，均不影响 A
+    assert.equal(
+      room.startSpectatorGame(zhang.id, {
+        botDifficulties: [3, 1, 0],
+        watchSeat: 2,
+        botSpeedMs: 2000,
+      }).ok,
+      true
+    );
+    const snapBSpec = room.getSnapshotFor(zhang.id);
+    assert.equal(snapBSpec.phase, 'playing');
+    assert.equal(snapBSpec.game.isSpectating, true);
+    assert.equal(snapBSpec.game.watchAbsSeat, 2);
+    assert.equal(snapBSpec.game.botSpeedMs, 2000);
+    assert.deepEqual(snapBSpec.game.botDifficulties, [3, 1, 0]);
+
+    assert.equal(room.setBotSpeed(2800, zhang.id).ok, true);
+    assert.equal(room.getSnapshotFor(zhang.id).game.botSpeedMs, 2800);
+    assert.equal(room.getSnapshotFor(liang.id).game.botSpeedMs, 1200);
+
+    assert.equal(room.returnToLobby(zhang.id).ok, true);
+    const snapBBack = room.getSnapshotFor(zhang.id);
+    assert.equal(snapBBack.phase, 'lobby');
+    assert.equal(snapBBack.game, null);
+    assert.equal(snapBBack.lobby.spectatorMode, false);
+
+    const snapAAfterBSpecExit = room.getSnapshotFor(liang.id);
+    assert.equal(snapAAfterBSpecExit.phase, 'playing');
+    assert.equal(snapAAfterBSpecExit.game.isSpectating, true);
+    assert.equal(snapAAfterBSpecExit.game.watchAbsSeat, 1);
+    assert.equal(snapAAfterBSpecExit.game.botSpeedMs, 1200);
+
+    // 5. B 在公共大厅入座并开始普通对局，同样不影响 A 的独立观战
+    assert.equal(room.sit(zhang, 0).ok, true);
+    assert.equal(room.startGame(zhang.id).ok, true);
+    const snapBGame = room.getSnapshotFor(zhang.id);
+    assert.equal(snapBGame.phase, 'playing');
+    assert.equal(snapBGame.game.isSpectating, false);
+    assert.equal(snapBGame.game.players[0].nickname, '张老板');
+    assert.equal(snapBGame.game.players[1].type, 'bot');
+    assert.equal(snapBGame.game.players[2].type, 'bot');
+
+    const snapAAfterBStart = room.getSnapshotFor(liang.id);
+    assert.equal(snapAAfterBStart.phase, 'playing');
+    assert.equal(snapAAfterBStart.game.isSpectating, true);
+    assert.equal(snapAAfterBStart.game.botSpeedMs, 1200);
+    assert.deepEqual(snapAAfterBStart.game.botDifficulties, [0, 2, 3]);
+
+    // 6. B 退出普通对局回大厅，A 仍正常观战；随后 A 退出观战回到大厅
+    assert.equal(room.returnToLobby(zhang.id).ok, true);
+    assert.equal(room.getSnapshotFor(zhang.id).phase, 'lobby');
+    assert.equal(room.getSnapshotFor(liang.id).phase, 'playing');
+    assert.equal(room.getSnapshotFor(liang.id).game.isSpectating, true);
+
+    assert.equal(room.returnToLobby(liang.id).ok, true);
+    const snapABack = room.getSnapshotFor(liang.id);
+    assert.equal(snapABack.phase, 'lobby');
+    assert.equal(snapABack.game, null);
+    assert.equal(snapABack.lobby.spectatorMode, false);
+  } finally {
+    room.destroy();
+    db.close();
+  }
+});
+
+test('观战归属连接管理：同账号多连接保留观战，最后一条连接断开后清理且不影响他人', () => {
+  const db = createDatabase(':memory:');
+  const room = createRoom({ db, aiDelayMs: 5000, trickResetDelayMs: 5000, settleDelayMs: 5000 });
+  try {
+    const liang = db.authenticate('15073160182', '0182').user;
+    const zhang = db.authenticate('13873397756', '7756').user;
+
+    const wsA1 = { send: () => {} };
+    const wsA2 = { send: () => {} };
+    const wsB = { send: () => {} };
+    room.addConnection(wsA1, liang);
+    room.addConnection(wsA2, liang);
+    room.addConnection(wsB, zhang);
+
+    assert.equal(
+      room.startSpectatorGame(liang.id, {
+        botDifficulties: [1, 2, 3],
+        watchSeat: 0,
+        botSpeedMs: 1800,
+      }).ok,
+      true
+    );
+
+    // 断开观战者 A 的其中一条连接，另一条仍在线 -> 观战会话保持
+    room.removeConnection(wsA1);
+    const snapAStill = room.getSnapshotFor(liang.id);
+    assert.equal(snapAStill.phase, 'playing');
+    assert.equal(snapAStill.game.isSpectating, true);
+    assert.equal(snapAStill.game.botSpeedMs, 1800);
+    assert.equal(room.getSnapshotFor(zhang.id).phase, 'lobby');
+
+    // 断开观战者 A 的最后一条连接 -> 即使 B 仍在线，A 的观战会话也应被清理
+    room.removeConnection(wsA2);
+    const snapACleaned = room.getSnapshotFor(liang.id);
+    assert.equal(snapACleaned.phase, 'lobby');
+    assert.equal(snapACleaned.game, null);
+    assert.equal(snapACleaned.lobby.spectatorMode, false);
+    assert.equal(room.getSnapshotFor(zhang.id).phase, 'lobby');
+
+    // A 重新连接后看到的是公共大厅，而非残留观战局
+    const wsA3 = { send: () => {} };
+    room.addConnection(wsA3, liang);
+    const snapAReconnect = room.getSnapshotFor(liang.id);
+    assert.equal(snapAReconnect.phase, 'lobby');
+    assert.equal(snapAReconnect.game, null);
+    assert.equal(snapAReconnect.lobby.spectatorMode, false);
+  } finally {
+    room.destroy();
+    db.close();
+  }
+});
+
+test('虚拟人物头像洗牌器（drawNextIndices & resetVirtualAvatarDeck）：四批共 16 个不重复索引 0..15 且重洗边界不重叠', () => {
+  resetVirtualAvatarDeck();
+
+  const firstCycleBatches = [];
+  const firstCycleSeen = new Set();
+  for (let i = 0; i < 4; i++) {
+    const batch = drawNextIndices();
+    assert.equal(batch.length, 4);
+    assert.equal(new Set(batch).size, 4);
+    for (const idx of batch) {
+      assert.equal(Number.isInteger(idx), true);
+      assert.ok(idx >= 0 && idx <= 15);
+      firstCycleSeen.add(idx);
+    }
+    firstCycleBatches.push(batch);
+  }
+
+  assert.equal(firstCycleSeen.size, 16);
+  for (let idx = 0; idx < 16; idx++) {
+    assert.equal(firstCycleSeen.has(idx), true);
+  }
+
+  // Shuffle boundary: 5th batch must not overlap with 4th batch
+  const fourthBatchSet = new Set(firstCycleBatches[3]);
+  const fifthBatch = drawNextIndices(4);
+  assert.equal(fifthBatch.length, 4);
+  assert.equal(new Set(fifthBatch).size, 4);
+  for (const idx of fifthBatch) {
+    assert.equal(Number.isInteger(idx), true);
+    assert.ok(idx >= 0 && idx <= 15);
+    assert.equal(fourthBatchSet.has(idx), false);
+  }
+
+  // resetVirtualAvatarDeck resets the deck cleanly for a fresh full 16-index cycle
+  resetVirtualAvatarDeck();
+  const afterResetSeen = new Set();
+  for (let i = 0; i < 4; i++) {
+    const batch = drawNextIndices(4);
+    assert.equal(batch.length, 4);
+    for (const idx of batch) {
+      afterResetSeen.add(idx);
+    }
+  }
+  assert.equal(afterResetSeen.size, 16);
 });

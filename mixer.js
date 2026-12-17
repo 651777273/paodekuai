@@ -7,7 +7,7 @@ const NOTE_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="non
 const NEXT_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>`;
 
 const SHUFFLE_VALUE = 'shuffle';
-const FALLBACK_TRACK = { id: 'coffee-house', title: 'Coffee House Bump', artist: 'OatCog' };
+const FALLBACK_TRACK = { id: 'coffee-house', title: '午后手冲', artist: 'FlowMusic' };
 
 function clampPercent(val) {
   const n = Math.round(Number(val));
@@ -72,7 +72,7 @@ function createMixerDialog() {
           </div>
           <div class="mix-now-row">
             <span class="mix-now-label">当前曲目</span>
-            <span id="mix-now" class="mix-now" aria-live="polite">Coffee House Bump · OatCog</span>
+            <span id="mix-now" class="mix-now" aria-live="polite">午后手冲 · FlowMusic</span>
           </div>
         </div>
 

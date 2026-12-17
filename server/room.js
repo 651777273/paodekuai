@@ -54,11 +54,13 @@ function validateMoveAgainstHand(move, hand, prev, nextCount) {
   return isMoveLegalForHand(checked, hand, prev, nextCount);
 }
 
-export function createRoom({
+export function createTable({
   db,
   aiDelayMs = 820,
   trickResetDelayMs = 1050,
   settleDelayMs = 780,
+  nextEventSeq = null,
+  onStateChange = null,
 } = {}) {
   const connections = new Map(); // ws -> { user }
   const userSockets = new Map(); // userId -> Set<ws>
@@ -90,6 +92,7 @@ export function createRoom({
   let matchOver = false;
   let stampCounter = 0;
   let eventSeq = 0;
+  const allocEventSeq = typeof nextEventSeq === 'function' ? nextEventSeq : () => eventSeq + 1;
   let lastEvent = null;
   let settlement = null;
   let statusMeta = { kind: 'idle' };
@@ -149,7 +152,6 @@ export function createRoom({
       takenOver: false,
       absSeat,
       userId: seat.userId,
-      phone: seat.phone,
       nickname: seat.nickname,
       gender: seat.gender,
       avatarUrl: seat.avatarUrl || '',
@@ -340,12 +342,13 @@ export function createRoom({
 
   function broadcast(ev = null) {
     if (ev) {
-      eventSeq += 1;
+      eventSeq = allocEventSeq();
       lastEvent = ev;
     }
     for (const [ws, meta] of connections.entries()) {
       ws.send(buildSnapshotFor(meta.user.id));
     }
+    onStateChange?.();
   }
 
   function resetToLobby() {
@@ -767,7 +770,6 @@ export function createRoom({
         isBot: false,
         takenOver: false,
         userId: user.id,
-        phone: user.phone,
         nickname: user.nickname,
         gender: user.gender,
         avatarUrl: user.avatarUrl || '',
@@ -1098,6 +1100,292 @@ export function createRoom({
 
     destroy() {
       cancelTimers();
+    },
+
+    detachConnection(ws) {
+      const meta = connections.get(ws);
+      if (!meta) return;
+      connections.delete(ws);
+      const set = userSockets.get(meta.user.id);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) {
+          userSockets.delete(meta.user.id);
+        }
+      }
+    },
+
+    hasHumanSeat(userId) {
+      return getSeatIndexByUserId(userId) >= 0;
+    },
+
+    getConnectionCount() {
+      return connections.size;
+    },
+
+    getHumanCount,
+  };
+}
+
+export function createRoom({
+  db,
+  aiDelayMs = 820,
+  trickResetDelayMs = 1050,
+  settleDelayMs = 780,
+  onStateChange = null,
+} = {}) {
+  let sharedEventSeq = 0;
+  const nextEventSeq = () => {
+    sharedEventSeq += 1;
+    return sharedEventSeq;
+  };
+
+  const tableOptions = {
+    db,
+    aiDelayMs,
+    trickResetDelayMs,
+    settleDelayMs,
+    nextEventSeq,
+    onStateChange,
+  };
+
+  const publicTable = createTable(tableOptions);
+  const privateTables = new Map(); // userId -> table
+  const connections = new Map(); // ws -> { user, table }
+  const userSockets = new Map(); // userId -> Set<ws>
+
+  function getTableForUser(userId) {
+    if (userId != null && privateTables.has(userId)) {
+      return privateTables.get(userId);
+    }
+    return publicTable;
+  }
+
+  function getSingleActiveTable() {
+    if (
+      privateTables.size === 1 &&
+      publicTable.getDebugState().phase === 'lobby' &&
+      publicTable.getConnectionCount() === 0 &&
+      publicTable.getHumanCount() === 0
+    ) {
+      return privateTables.values().next().value;
+    }
+    return publicTable;
+  }
+
+  function cleanupPrivateTable(userId, { reconnectToPublic = true } = {}) {
+    const priv = privateTables.get(userId);
+    if (!priv) return false;
+    privateTables.delete(userId);
+
+    const sockets = userSockets.get(userId);
+    const moved = [];
+    if (sockets) {
+      for (const ws of sockets) {
+        const meta = connections.get(ws);
+        if (meta && meta.table === priv) {
+          priv.detachConnection(ws);
+          moved.push({ ws, user: meta.user });
+        }
+      }
+    }
+
+    priv.destroy();
+
+    if (reconnectToPublic) {
+      for (const { ws, user } of moved) {
+        connections.set(ws, { user, table: publicTable });
+        publicTable.addConnection(ws, user);
+      }
+    }
+    onStateChange?.();
+    return true;
+  }
+
+  return {
+    addConnection(ws, user) {
+      let set = userSockets.get(user.id);
+      if (!set) {
+        set = new Set();
+        userSockets.set(user.id, set);
+      }
+      set.add(ws);
+
+      const targetTable = getTableForUser(user.id);
+      connections.set(ws, { user, table: targetTable });
+      targetTable.addConnection(ws, user);
+    },
+
+    removeConnection(ws) {
+      const meta = connections.get(ws);
+      if (!meta) return;
+      connections.delete(ws);
+
+      const userId = meta.user.id;
+      const set = userSockets.get(userId);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) {
+          userSockets.delete(userId);
+        }
+      }
+
+      const table = meta.table;
+      if (table === publicTable) {
+        publicTable.removeConnection(ws);
+        return;
+      }
+
+      table.detachConnection(ws);
+      const remaining = userSockets.get(userId);
+      if (!remaining || remaining.size === 0) {
+        if (privateTables.get(userId) === table) {
+          privateTables.delete(userId);
+        }
+        table.destroy();
+      }
+    },
+
+    syncUserProfile(updatedUser) {
+      for (const [, meta] of connections.entries()) {
+        if (meta.user.id === updatedUser.id) {
+          meta.user = updatedUser;
+        }
+      }
+      publicTable.syncUserProfile(updatedUser);
+      const priv = privateTables.get(updatedUser.id);
+      if (priv) {
+        priv.syncUserProfile(updatedUser);
+      }
+    },
+
+    sit(user, seatIndex) {
+      return getTableForUser(user?.id).sit(user, seatIndex);
+    },
+
+    leaveSeat(userId) {
+      if (userId != null && privateTables.has(userId)) {
+        cleanupPrivateTable(userId, { reconnectToPublic: true });
+        return { ok: true };
+      }
+      return publicTable.leaveSeat(userId);
+    },
+
+    kickOfflineSeat(seatIndex, userId) {
+      return getTableForUser(userId).kickOfflineSeat(seatIndex);
+    },
+
+    setDifficulty(nextDiff, userId) {
+      return getTableForUser(userId).setDifficulty(nextDiff);
+    },
+
+    startGame(userId) {
+      return getTableForUser(userId).startGame(userId);
+    },
+
+    startSpectatorGame(userId, opts = {}) {
+      if (userId == null) {
+        return publicTable.startSpectatorGame(userId, opts);
+      }
+      if (privateTables.has(userId)) {
+        return { error: '当前已在对局中' };
+      }
+      if (publicTable.getDebugState().phase !== 'lobby' && publicTable.hasHumanSeat(userId)) {
+        return { error: '当前已在对局中' };
+      }
+
+      const priv = createTable(tableOptions);
+      const res = priv.startSpectatorGame(userId, opts);
+      if (res && res.error) {
+        priv.destroy();
+        return res;
+      }
+
+      const sockets = userSockets.get(userId);
+      const moved = [];
+      if (sockets) {
+        for (const ws of sockets) {
+          const meta = connections.get(ws);
+          if (meta && meta.table === publicTable) {
+            publicTable.detachConnection(ws);
+            moved.push({ ws, user: meta.user });
+          }
+        }
+      }
+
+      if (publicTable.getDebugState().phase === 'lobby' && publicTable.hasHumanSeat(userId)) {
+        publicTable.leaveSeat(userId);
+      }
+
+      privateTables.set(userId, priv);
+
+      for (const { ws, user } of moved) {
+        connections.set(ws, { user, table: priv });
+        priv.addConnection(ws, user);
+      }
+
+      onStateChange?.();
+      return res;
+    },
+
+    setWatchSeat(userId, seatIndex) {
+      return getTableForUser(userId).setWatchSeat(userId, seatIndex);
+    },
+
+    setRevealAll(userId, revealAll) {
+      return getTableForUser(userId).setRevealAll(userId, revealAll);
+    },
+
+    setBotSpeed(speedMs, userId) {
+      if (userId != null) {
+        return getTableForUser(userId).setBotSpeed(speedMs);
+      }
+      return getSingleActiveTable().setBotSpeed(speedMs);
+    },
+
+    play(userId, cardIds) {
+      return getTableForUser(userId).play(userId, cardIds);
+    },
+
+    pass(userId) {
+      return getTableForUser(userId).pass(userId);
+    },
+
+    nextRound(userId) {
+      return getTableForUser(userId).nextRound(userId);
+    },
+
+    rematch(userId) {
+      return getTableForUser(userId).rematch(userId);
+    },
+
+    returnToLobby(userId) {
+      if (userId != null && privateTables.has(userId)) {
+        cleanupPrivateTable(userId, { reconnectToPublic: true });
+        return { ok: true };
+      }
+      return publicTable.returnToLobby(userId);
+    },
+
+    getSnapshotFor(userId) {
+      return getTableForUser(userId).getSnapshotFor(userId);
+    },
+
+    getDebugState(userId) {
+      if (userId != null) {
+        return getTableForUser(userId).getDebugState();
+      }
+      return getSingleActiveTable().getDebugState();
+    },
+
+    destroy() {
+      publicTable.destroy();
+      for (const priv of privateTables.values()) {
+        priv.destroy();
+      }
+      privateTables.clear();
+      connections.clear();
+      userSockets.clear();
     },
   };
 }

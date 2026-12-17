@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDatabase } from './db.js';
 import { createRoom } from './room.js';
+import { createSocial } from './social.js';
 import { attachWebSocketServer } from './ws.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -100,10 +101,19 @@ export function createMultiplayerServer({
   aiDelayMs = 820,
   trickResetDelayMs = 1050,
   settleDelayMs = 780,
+  inviteTtlMs = 60_000,
 } = {}) {
   fs.mkdirSync(uploadsDir, { recursive: true });
   const db = createDatabase(dbPath);
-  const room = createRoom({ db, aiDelayMs, trickResetDelayMs, settleDelayMs });
+  let social = null;
+  const room = createRoom({
+    db,
+    aiDelayMs,
+    trickResetDelayMs,
+    settleDelayMs,
+    onStateChange: () => social?.refresh(),
+  });
+  social = createSocial({ room, db, inviteTtlMs });
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -153,6 +163,7 @@ export function createMultiplayerServer({
           room.leaveSeat(user.id);
         }
         db.logout(token);
+        social.handleLogout(token);
         return sendJson(res, 200, { ok: true });
       }
 
@@ -169,6 +180,7 @@ export function createMultiplayerServer({
         });
         if (result.error) return sendJson(res, 400, { error: result.error });
         room.syncUserProfile(result.user);
+        social.syncUserProfile(result.user);
         return sendJson(res, 200, { user: result.user });
       }
 
@@ -210,6 +222,7 @@ export function createMultiplayerServer({
         const avatarUrl = `/uploads/${filename}`;
         const updatedUser = db.updateUserAvatar(user.id, avatarUrl);
         room.syncUserProfile(updatedUser);
+        social.syncUserProfile(updatedUser);
         return sendJson(res, 200, { user: updatedUser, avatarUrl });
       }
 
@@ -268,6 +281,7 @@ export function createMultiplayerServer({
       }
 
       room.addConnection(ws, user);
+      social.addConnection(ws, user, token);
 
       ws.on('message', (raw) => {
         let msg;
@@ -277,7 +291,12 @@ export function createMultiplayerServer({
           ws.send({ type: 'error', message: '消息格式错误' });
           return;
         }
-        const latestUser = db.getUserById(user.id) || user;
+        const latestUser = db.getUserByToken(token);
+        if (!latestUser) {
+          ws.send({ type: 'error', code: 'UNAUTHORIZED', message: '登录凭证无效，请重新登录' });
+          ws.close(4001, 'Unauthorized');
+          return;
+        }
         let res = { ok: true };
         switch (msg.type) {
           case 'sit':
@@ -287,10 +306,10 @@ export function createMultiplayerServer({
             res = room.leaveSeat(latestUser.id);
             break;
           case 'kickOffline':
-            res = room.kickOfflineSeat(msg.seatIndex);
+            res = room.kickOfflineSeat(msg.seatIndex, latestUser.id);
             break;
           case 'setDifficulty':
-            res = room.setDifficulty(msg.difficulty);
+            res = room.setDifficulty(msg.difficulty, latestUser.id);
             break;
           case 'start':
             res = room.startGame(latestUser.id);
@@ -310,7 +329,7 @@ export function createMultiplayerServer({
             res = room.setRevealAll(latestUser.id, msg.revealAllHands);
             break;
           case 'set_bot_speed':
-            res = room.setBotSpeed(msg.botSpeedMs);
+            res = room.setBotSpeed(msg.botSpeedMs, latestUser.id);
             break;
           case 'play':
             res = room.play(latestUser.id, msg.cardIds);
@@ -327,6 +346,12 @@ export function createMultiplayerServer({
           case 'returnToLobby':
             res = room.returnToLobby(latestUser.id);
             break;
+          case 'invite':
+            res = social.invite(latestUser, msg.targetId);
+            break;
+          case 'invite_reply':
+            res = social.replyInvite(latestUser, msg.inviteId, msg.accept);
+            break;
           case 'ping':
             ws.send({ type: 'pong', t: Date.now() });
             return;
@@ -340,6 +365,7 @@ export function createMultiplayerServer({
 
       ws.on('close', () => {
         room.removeConnection(ws);
+        social.removeConnection(ws);
       });
     },
   });
@@ -348,6 +374,7 @@ export function createMultiplayerServer({
     server,
     db,
     room,
+    social,
     wsServer,
     listen(port = Number(process.env.PORT || 3001), host = process.env.HOST || '0.0.0.0') {
       return new Promise((resolve) => {
@@ -358,6 +385,7 @@ export function createMultiplayerServer({
       });
     },
     close() {
+      social.destroy();
       room.destroy();
       wsServer.close();
       return new Promise((resolve) => {
